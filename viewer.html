@@ -37,6 +37,11 @@
     <button id="modeFly" aria-pressed="false" title="비행 — 제자리에서 둘러보며 이동"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 11l16-7-5 14-3-6z"/></svg><span>비행</span></button>
   </div>
   <i class="sep"></i>
+  <div class="seg" role="group" aria-label="화질">
+    <button id="qFull" aria-pressed="true" title="모든 스플랫 — 앵글을 잡을 때"><span>전체</span></button>
+    <button id="qLite" aria-pressed="false" title="화면에 덜 보이는 절반을 빼고 — 둘러볼 때 더 부드럽게"><span>가볍게</span></button>
+  </div>
+  <i class="sep"></i>
   <button id="camBtn" class="tb cam-btn" title="카메라 모드 (C)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="6" width="11" height="9"/><path d="M13 9l5-3v9l-5-3"/><circle cx="5.5" cy="3.5" r="1.8"/><circle cx="10" cy="3.5" r="1.8"/></svg><span>카메라</span></button>
   <i class="sep"></i>
   <button id="home" class="tb icon" title="시작 시점으로"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 9.5L10 3l7 6.5M5 8v9h10V8"/></svg></button>
@@ -50,7 +55,8 @@
   <dl>
     <dt>궤도</dt><dd>왼쪽 드래그 돌리기 · 오른쪽 드래그 옮기기 · 휠 다가가기 · 클릭한 곳이 회전 중심</dd>
     <dt>비행</dt><dd>드래그 둘러보기 · 오른쪽 드래그 옆·위아래 · 휠 앞뒤</dd>
-    <dt>키보드</dt><dd>W A S D 이동 · Q 위 · E 아래 · Shift 빠르게</dd>
+    <dt>키보드</dt><dd>W A S D 이동 · E 위 · Q 아래 · Shift 빠르게</dd>
+    <dt>화질</dt><dd>전체: 모든 스플랫 · 가볍게: 덜 보이는 절반을 빼서 더 부드럽게 (세밀한 질감은 조금 흐려짐)</dd>
     <dt>카메라</dt><dd>C 켜고 끄기 · ← → 렌즈 바꾸기 · Esc 나가기</dd>
   </dl>
 </div>

@@ -65,6 +65,7 @@ button { font: inherit; color: inherit; }
 
 @media (max-width: 720px) {
   .toolbar button span { display: none; }
+  .toolbar #qFull span, .toolbar #qLite span { display: inline; }
   .toolbar button { padding: 0 9px; }
   .help { width: calc(100vw - 32px); }
 }
