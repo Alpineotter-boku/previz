@@ -20,6 +20,10 @@ C:\Users\iwant\anaconda3\python.exe C:\3DGS_VR_Project\Previz\server.py
   도구 막대에 카메라 모드 · 표지 저장(지금 화면을 표지와 시작 시점으로)을 더했습니다.
 - **카메라 모드**(C 키): 화면비와 렌즈(mm)를 고르면 그 프레임만 밝게 보입니다. ← → 로 렌즈 변경, Esc로 나가기.
   센서는 Super 35(가로 24.89 mm) 기준입니다.
+- **해 동선**(도구 막대의 해 아이콘): 고른 날짜의 해 길, 시각 눈금, 그 시각의 해 위치, 하지·동지 길, 지평선과 방위(N 빨강).
+  장면마다 한 번: ① 원본 영상·사진(Insta360 .insv, 휴대폰 .mov/.mp4, JPEG/HEIC)에서 GPS 읽기 또는 위도·경도 입력
+  (파일은 올라가지 않고 브라우저에서 GPS만 읽음) ② 북쪽을 바라보고 "지금 보는 방향을 북쪽으로" → 막대로 미세 조정.
+  장면의 빛은 촬영 때 그대로이고, 이 기능은 해가 어디 있을지만 보여 줍니다.
 
 ## 왜 가벼운가 (슈퍼스플랫과 같은 방식)
 
@@ -34,6 +38,7 @@ C:\Users\iwant\anaconda3\python.exe C:\3DGS_VR_Project\Previz\server.py
 |---|---|
 | index.html · library.js · style.css | 라이브러리 화면 |
 | viewer.html · viewer.js · viewer.css | 뷰어(슈퍼스플랫 뷰어 위에) + 카메라 모드 · 표지 저장 |
+| sun.js · geo.js | 해 동선 오버레이, GPS 읽기(영상·사진), 해 위치 계산 |
 | vendor/st/convert-lod.js | PLY → LOD·SOG 변환 (브라우저 안, `tools/convert-lod.src.js`에서 빌드) |
 | api.js · config.js | 라이브러리 API (로컬/온라인 공통), 어느 서버를 쓸지 |
 | server.py | 이 컴퓨터의 라이브러리 서버 (`library/` 폴더) |

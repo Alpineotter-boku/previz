@@ -60,4 +60,35 @@ button { font: inherit; color: inherit; }
 .cam.compact .cam-label em { display: none; }
 body.cam-compact .top { display: none; }
 
+/* sun path: drawing over the scene (under the controls), panel top right */
+.sun-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+.sun-panel { position: absolute; z-index: 4; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right));
+  width: min(330px, calc(100vw - 24px)); max-height: calc(100% - 90px); overflow-y: auto; scrollbar-width: thin;
+  padding: 10px 12px 12px; border-radius: 8px; background: rgba(20,20,20,.82); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  font-size: 12.5px; line-height: 1.45; color: rgba(255,255,255,.9); font-family: var(--sans); }
+.sun-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.sun-head b { font-size: 14px; font-weight: 700; }
+.sun-head span { flex: 1; font-size: 11px; color: rgba(255,255,255,.55); font-variant-numeric: tabular-nums; }
+.sun-x { border: 0; background: none; color: rgba(255,255,255,.6); cursor: pointer; font-size: 13px; padding: 2px 4px; }
+.sun-x:hover { color: #fff; }
+.sun-row { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.sun-panel input[type="date"], .sun-panel input:not([type]) { min-width: 0; flex: 1; height: 30px; padding: 0 8px; border-radius: 5px;
+  border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.07); color: #fff; font: inherit; color-scheme: dark; }
+.sun-clock { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; min-width: 48px; text-align: center; }
+.sun-chip { height: 30px; padding: 0 10px; border-radius: 5px; border: 0; background: rgba(255,255,255,.12); color: #fff; cursor: pointer; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.sun-chip:hover { background: rgba(255,255,255,.2); }
+.sun-panel input[type="range"] { width: 100%; accent-color: #ffbe3c; margin: 4px 0; }
+.sun-info { font-size: 12px; color: rgba(255,255,255,.75); font-variant-numeric: tabular-nums; }
+.sun-info b { color: #ffd27a; font-weight: 700; }
+.sun-warn { color: #ffb4a8; }
+.sun-setup { margin-top: 10px; border-top: 1px solid rgba(255,255,255,.12); padding-top: 8px; }
+.sun-setup summary { cursor: pointer; font-weight: 700; font-size: 12.5px; }
+.sun-step { margin: 10px 0 4px; font-weight: 700; color: #fff; }
+.sun-note { margin: 4px 0; font-size: 11.5px; color: rgba(255,255,255,.55); }
+.sun-btn { display: block; width: 100%; text-align: center; padding: 8px 10px; border-radius: 5px; border: 0; background: #2a78b4; color: #fff;
+  cursor: pointer; font: inherit; font-weight: 650; }
+.sun-btn:hover { background: #3388c8; }
+.sun-val { min-width: 74px; text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; color: rgba(255,255,255,.75); }
+body.cam-compact .sun-panel { right: auto; left: 50%; transform: translateX(-50%); width: min(330px, calc(100vw - 160px)); max-height: calc(100% - 80px); }
+
 [hidden] { display: none !important; }

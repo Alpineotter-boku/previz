@@ -280,6 +280,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if isinstance(req["view"].get(k), list) and len(req["view"][k]) == 3:
                     v[k] = [float(x) for x in req["view"][k]]
             changes["view"] = v
+        if isinstance(req.get("geo"), dict):
+            g = clean_geo(req["geo"])
+            if g:
+                changes["geo"] = g
         return self._json(public(write_meta(sid, **changes)))
 
     def do_DELETE(self):
@@ -289,6 +293,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         os.makedirs(TRASH, exist_ok=True)
         shutil.move(os.path.join(LIB, parts[2]), os.path.join(TRASH, parts[2]))
         return self._json({"ok": True})
+
+
+def clean_geo(g):
+    """Scene location for the sun path: lat / lon (degrees), north (the scene's heading of north, degrees),
+    and optionally the capture date / time and where the location came from."""
+    try:
+        lat, lon = float(g["lat"]), float(g["lon"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    out = {"lat": round(lat, 7), "lon": round(lon, 7), "north_set": bool(g.get("north_set"))}
+    try:
+        out["north"] = round(((float(g.get("north") or 0) + 180) % 360) - 180, 2)
+    except (TypeError, ValueError):
+        out["north"] = 0.0
+    if isinstance(g.get("date"), str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", g["date"]):
+        out["date"] = g["date"]
+    if isinstance(g.get("time"), str) and re.fullmatch(r"\d{2}:\d{2}", g["time"]):
+        out["time"] = g["time"]
+    if isinstance(g.get("source"), str):
+        out["source"] = g["source"][:60]
+    return out
 
 
 INFO_KEYS = {"splats_source", "splats", "sh_degree", "up", "view", "light_size", "convert_secs", "source_size",

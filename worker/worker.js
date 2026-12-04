@@ -184,6 +184,10 @@ async function handle(req, env) {
       for (const k of ['eye', 'target']) if (Array.isArray(body.view[k]) && body.view[k].length === 3) v[k] = body.view[k].map(Number);
       changes.view = v;
     }
+    if (body.geo && typeof body.geo === 'object') {
+      const g = cleanGeo(body.geo);
+      if (g) changes.geo = g;
+    }
     return json(pub(await writeMeta(env, id, changes)));
   }
   if (m === 'DELETE' && p.length === 3) {
@@ -193,6 +197,18 @@ async function handle(req, env) {
     return json({ ok: true });
   }
   return fail('없는 주소', 404);
+}
+
+/** Scene location for the sun path: lat / lon, north (the scene's heading of north, degrees), capture date / time */
+function cleanGeo(g) {
+  const lat = Number(g.lat), lon = Number(g.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  const north = Number(g.north) || 0;
+  const out = { lat: +lat.toFixed(7), lon: +lon.toFixed(7), north: +((((north + 180) % 360) + 360) % 360 - 180).toFixed(2), north_set: !!g.north_set };
+  if (typeof g.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(g.date)) out.date = g.date;
+  if (typeof g.time === 'string' && /^\d{2}:\d{2}$/.test(g.time)) out.time = g.time;
+  if (typeof g.source === 'string') out.source = g.source.slice(0, 60);
+  return out;
 }
 
 export default {

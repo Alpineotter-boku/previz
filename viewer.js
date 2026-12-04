@@ -6,10 +6,11 @@
 import { createViewer } from './vendor/pc/viewer.js';
 import { defaultSettings } from './vendor/pc/settings.js';
 import * as api from './api.js';
+import { createSun } from './sun.js';
 
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
-let meta = null, viewer = null, camEntity = null, canWrite = false;
+let meta = null, viewer = null, camEntity = null, canWrite = false, sun = null;
 
 // ================================================================= small helpers
 const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n || 0));
@@ -53,6 +54,7 @@ async function openScene() {
     camEntity = viewer.app.root.findByName('camera');
     // runs after the viewer has placed the camera each frame: camera mode sets the lens and the frame's offset
     viewer.app.on('update', applyLens);
+    if (sun) viewer.app.on('update', sun.draw);                    // after the lens: draws with this frame's camera
     window.__viewerReady = true;
     if (meta.thumb_auto && canWrite) autoCover();
   });
@@ -75,6 +77,11 @@ function mountOverlays() {
   $('camBtn').addEventListener('click', toggleCam);
   $('coverBtn').addEventListener('click', () => saveCover());
   $('coverBtn').hidden = !canWrite;
+  sun = createSun({
+    root, ui, bar: group, meta, id, api, toast,
+    getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite,
+  });
+  window.__sun = sun;
 }
 
 // ================================================================= camera mode (viewfinder)
