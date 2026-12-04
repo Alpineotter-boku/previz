@@ -49,4 +49,15 @@ button { font: inherit; color: inherit; }
 .strip button:hover { color: #fff; background: rgba(255,255,255,.08); }
 .strip button[aria-pressed="true"] { background: #fff; color: #111; }
 
+/* phones turned sideways: aspects down the left edge, lenses down the right, the frame between them */
+.cam.compact .strips { left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); top: 8px; bottom: 60px;
+  transform: none; max-width: none; flex-direction: row; justify-content: space-between; align-items: center; pointer-events: none; }
+.cam.compact .strip { flex-direction: column; max-height: 100%; overflow-x: hidden; overflow-y: auto; pointer-events: auto; }
+.cam.compact .aspects button { height: 30px; min-width: 46px; padding: 0 6px; }
+.cam.compact .lenses button { height: 30px; min-width: 54px; }
+.cam.compact .cam-label { gap: 10px; text-shadow: 0 1px 4px rgba(0,0,0,.7); }
+.cam.compact .cam-label b { font-size: 17px; }
+.cam.compact .cam-label em { display: none; }
+body.cam-compact .top { display: none; }
+
 [hidden] { display: none !important; }

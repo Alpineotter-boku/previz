@@ -98,8 +98,20 @@ function buildStrips() {
 function layoutCam() {
   if (!camState.on) return;
   const box = $('viewer').getBoundingClientRect(), W = box.width, H = box.height, a = parseFloat(camState.aspect);
-  // the frame fills the space between the title / lens label (top) and the aspect + lens strips (bottom)
-  const top = 100, bottom = H - ($('aspects').getBoundingClientRect().top - box.top) + 12, mx = Math.max(20, W * 0.03);
+  // short landscape screens (phones turned sideways): aspects down the left edge, lenses down the right,
+  // label inside the frame, no title, so the frame gets nearly the whole height
+  const compact = W > H && H < 560;
+  $('cam').classList.toggle('compact', compact);
+  document.body.classList.toggle('cam-compact', compact);
+  let top, bottom, mx;
+  if (compact) {
+    const tb = $('camBtn') ? $('camBtn').getBoundingClientRect().top - box.top : H - 56;
+    const left = $('aspects').getBoundingClientRect().right - box.left, right = box.right - $('lenses').getBoundingClientRect().left;
+    top = 8; bottom = H - tb + 6; mx = Math.max(left, right) + 8;
+  } else {
+    // the frame fills the space between the title / lens label (top) and the aspect + lens strips (bottom)
+    top = 100; bottom = H - ($('aspects').getBoundingClientRect().top - box.top) + 12; mx = Math.max(20, W * 0.03);
+  }
   const availW = W - 2 * mx, availH = Math.max(80, H - top - bottom);
   const fw = Math.min(availW, availH * a), fh = fw / a;
   const x = (W - fw) / 2, y = top + (availH - fh) / 2;
@@ -113,7 +125,7 @@ function layoutCam() {
   const label = $('camLabel');
   const al = ASPECTS.find((p) => p[0] === camState.aspect)[1];
   label.innerHTML = `<b>${camState.lens}mm</b><span>${al.includes(':') ? al : `${al} : 1`}</span><em>Super 35 · 수평 화각 ${(hf / DEG).toFixed(0)}°</em>`;
-  Object.assign(label.style, { left: `${x}px`, top: `${y - 34}px` });
+  Object.assign(label.style, compact ? { left: `${x + 10}px`, top: `${y + 6}px` } : { left: `${x}px`, top: `${y - 34}px` });
   for (const b of $('aspects').children) b.setAttribute('aria-pressed', b.dataset.a === camState.aspect);
   for (const b of $('lenses').children) b.setAttribute('aria-pressed', +b.dataset.l === camState.lens);
   const sel = $('lenses').querySelector('[aria-pressed="true"]');
@@ -141,6 +153,7 @@ function enterCam() {
 function exitCam() {
   camState.on = false;
   $('cam').hidden = true;
+  document.body.classList.remove('cam-compact');
   $('camBtn')?.classList.remove('pv-on');
   if (camEntity) { const off = camEntity.camera.projectionOffset; off.set(0, 0); camEntity.camera.projectionOffset = off; }
   if (viewer) viewer.app.renderNextFrame = true;             // the viewer puts its own fov back next frame
