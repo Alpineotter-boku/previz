@@ -52,17 +52,9 @@ async function openScene() {
   if (meta.status !== 'ready') { loading('아직 변환 중입니다. 라이브러리에서 끝난 뒤 열어 주세요', null, true); return; }
   document.title = `${meta.name} — Previz`;
   $('name').textContent = meta.name;
-  const lite = quality === 'lite';
-  const count = lite ? Math.ceil(meta.splats * LITE_SHARE) : meta.splats;
-  $('sub').textContent = `${fmtCount(count)} 스플랫 · ${Math.round(count * 32 / 1e6)} MB${lite ? ' · 가볍게' : ''}`;
+  $('sub').textContent = `${fmtCount(meta.splats)} 스플랫 · ${Math.round(meta.light_size / 1e6)} MB`;
 
-  // after switching quality the page reloads: come back to the same place
-  let v = meta.view, reopenCam = false;
-  try {
-    const p = JSON.parse(sessionStorage.getItem(`previz:pose:${id}`) || 'null');
-    sessionStorage.removeItem(`previz:pose:${id}`);
-    if (p && p.eye && p.target) { v = { ...v, eye: p.eye, target: p.target }; reopenCam = !!p.cam; }
-  } catch (e) { /* ignore */ }
+  const v = meta.view;
   viewer = new GS.Viewer({
     rootElement: root,
     cameraUp: [0, 1, 0],
@@ -85,9 +77,7 @@ async function openScene() {
   viewer.start();                           // draw while the scene streams in
   loading('불러오는 중 0%', 0);
   try {
-    let src = api.url(meta.file);
-    if (lite) src = await firstSplats(src, count, (f) => loading(`불러오는 중 ${Math.round(f * 100)}%`, f));
-    await viewer.addSplatScene(src, {
+    await viewer.addSplatScene(api.url(meta.file), {
       format: GS.SceneFormat.Splat,
       showLoadingUI: false,
       progressiveLoad: true,                // shows the scene while it streams in (big splats come first)
@@ -99,7 +89,7 @@ async function openScene() {
         loading(null, 1);
         console.log(`loaded in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
         // first open: replace the converter's rough cover with a real render once every splat is in and sorted
-        if (meta.thumb_auto && canWrite && !lite) {
+        if (meta.thumb_auto && canWrite) {
           const wait = () => (viewer.getSplatMesh().getSplatCount() >= meta.splats ? setTimeout(() => saveCover({ auto: true }), 1500) : setTimeout(wait, 300));
           wait();
         }
@@ -112,46 +102,6 @@ async function openScene() {
   }
   ready = true;                             // viewable now; the rest keeps streaming in
   window.__viewer = viewer; window.__viewerReady = true;
-  if (reopenCam) enterCam();
-}
-
-/**
- * 'Light' quality: only the first share of scene.splat. The file stores the splats that show most first
- * (opacity x size), so its first half is the scene with the finest, faintest detail left out: no extra file needed.
- * Reads the stream and stops once enough bytes are in (works on any server, no range requests needed).
- */
-async function firstSplats(src, count, onProgress) {
-  const want = count * 32;
-  const r = await fetch(src);
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const reader = r.body.getReader(), chunks = [];
-  let got = 0;
-  while (got < want) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value); got += value.length;
-    onProgress(Math.min(got / want, 0.99));
-  }
-  reader.cancel().catch(() => {});
-  return URL.createObjectURL(new Blob(chunks).slice(0, Math.min(got, want) - (Math.min(got, want) % 32)));
-}
-
-// ================================================================= quality: all splats or the lighter half
-const LITE_SHARE = 0.5;
-let quality = localStorage.getItem('previz:quality') === 'lite' ? 'lite' : 'full';
-function setQualityButtons() {
-  $('qFull').setAttribute('aria-pressed', quality === 'full');
-  $('qLite').setAttribute('aria-pressed', quality === 'lite');
-}
-function switchQuality(q) {
-  if (q === quality) return;
-  localStorage.setItem('previz:quality', q);
-  if (ready) {
-    const cam = viewer.camera; cam.getWorldDirection(fwd);
-    const target = viewer.controls ? viewer.controls.target.toArray() : cam.position.clone().addScaledVector(fwd, 5).toArray();
-    sessionStorage.setItem(`previz:pose:${id}`, JSON.stringify({ eye: cam.position.toArray(), target, cam: camState.on }));
-  }
-  location.reload();
 }
 
 // ================================================================= movement: orbit (library controls) or fly
@@ -380,8 +330,6 @@ window.addEventListener('resize', () => { if (camState.on) requestAnimationFrame
 
 function toggleFull() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
 $('modeOrbit').addEventListener('click', () => setMode('orbit'));
-$('qFull').addEventListener('click', () => switchQuality('full'));
-$('qLite').addEventListener('click', () => switchQuality('lite'));
 $('modeFly').addEventListener('click', () => setMode('fly'));
 $('camBtn').addEventListener('click', toggleCam);
 $('home').addEventListener('click', goHome);
@@ -401,6 +349,5 @@ requestAnimationFrame(tick);
 
 buildStrips();
 setMode(mode);
-setQualityButtons();
 openScene();
 window.__cam = { enter: enterCam, exit: exitCam, state: camState, layout: layoutCam };
