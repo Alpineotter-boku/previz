@@ -5,11 +5,17 @@
 //   BUCKET      R2 bucket
 //   UPLOAD_KEY  secret: the key that allows uploading / renaming / deleting (anyone may look)
 //
-// R2 layout: scenes/<id>/meta.json · scenes/<id>/scene.splat · scenes/<id>/thumb.jpg
-// Uploads arrive as pieces (R2 multipart upload): a Worker request body is limited to 100 MB.
+// R2 layout: scenes/<id>/meta.json · scenes/<id>/thumb.jpg · scenes/<id>/scene/... (SuperSplat's streamed LOD format:
+// lod-meta.json + <level>_<n>/*.webp|json, each file well under the 100 MB a Worker request may carry)
+// Scenes from the first version have one scenes/<id>/scene.splat, uploaded in pieces (R2 multipart upload).
 
 const PART_SIZE = 50 * 1024 * 1024;
-const INFO_KEYS = ['splats_source', 'splats', 'sh_degree', 'up', 'view', 'light_size', 'convert_secs', 'source_size'];
+const FILE_MAX = 95 * 1024 * 1024;
+const INFO_KEYS = ['splats_source', 'splats', 'sh_degree', 'up', 'view', 'light_size', 'convert_secs', 'source_size',
+  'format', 'lod_counts', 'files', 'gpu'];
+// a scene's own files: lod-meta.json and <level>_<n>/<name>.webp|json, nothing else
+const SCENE_FILE = /^(lod-meta\.json|[0-9]{1,3}_[0-9]{1,6}\/[a-z0-9_]{1,40}\.(webp|json))$/i;
+const TYPES = { webp: 'image/webp', json: 'application/json' };
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
@@ -43,8 +49,19 @@ function pub(m) {
   return {
     ...rest,
     thumb: m.thumb_v ? `files/${m.id}/thumb.jpg?v=${m.thumb_v}` : null,
-    file: m.status === 'ready' ? `files/${m.id}/scene.splat` : null,
+    file: m.status !== 'ready' ? null : m.format === 'lod' ? `files/${m.id}/scene/lod-meta.json` : `files/${m.id}/scene.splat`,
   };
+}
+
+async function listAll(env, prefix) {
+  const out = [];
+  let cursor;
+  do {
+    const l = await env.BUCKET.list({ prefix, cursor });
+    out.push(...l.objects);
+    cursor = l.truncated ? l.cursor : undefined;
+  } while (cursor);
+  return out;
 }
 
 /** Constant-time comparison of the given key with UPLOAD_KEY. */
@@ -79,8 +96,10 @@ async function handle(req, env) {
     const meta = validId(p[2]) && await readMeta(env, p[2]);
     return meta ? json(pub(meta)) : fail('없는 장면', 404);
   }
-  if ((m === 'GET' || m === 'HEAD') && p[0] === 'files' && p.length === 3 && validId(p[1]) && (p[2] === 'scene.splat' || p[2] === 'thumb.jpg')) {
-    const o = await env.BUCKET.get(`scenes/${p[1]}/${p[2]}`);
+  const rest = p.slice(2).join('/');
+  if ((m === 'GET' || m === 'HEAD') && p[0] === 'files' && validId(p[1])
+      && (rest === 'scene.splat' || rest === 'thumb.jpg' || (p[2] === 'scene' && SCENE_FILE.test(p.slice(3).join('/'))))) {
+    const o = await env.BUCKET.get(`scenes/${p[1]}/${rest}`);
     if (!o) return new Response('not found', { status: 404, headers: CORS });
     const h = new Headers(CORS);
     o.writeHttpMetadata(h);
@@ -99,10 +118,11 @@ async function handle(req, env) {
     const body = await req.json().catch(() => ({}));
     const id = newId();
     const info = Object.fromEntries(Object.entries(body.info || {}).filter(([k]) => INFO_KEYS.includes(k)));
-    const mp = await env.BUCKET.createMultipartUpload(`scenes/${id}/scene.splat`, { httpMetadata: { contentType: 'application/octet-stream' } });
+    // a streamed LOD scene comes file by file; the first version's single .splat in multipart pieces
+    const mp = info.format === 'lod' ? null : await env.BUCKET.createMultipartUpload(`scenes/${id}/scene.splat`, { httpMetadata: { contentType: 'application/octet-stream' } });
     const meta = await writeMeta(env, id, {
       ...info, id, name: String(body.name || 'scene').slice(0, 120), file_name: String(body.file_name || '').slice(0, 200),
-      created: nowKst(), status: 'uploading', thumb_auto: true, upload: mp.uploadId,
+      created: nowKst(), status: 'uploading', thumb_auto: true, upload: mp ? mp.uploadId : null,
     });
     return json({ ...pub(meta), part_size: PART_SIZE });
   }
@@ -120,9 +140,26 @@ async function handle(req, env) {
     const part = await mp.uploadPart(n, req.body);
     return json({ n: part.partNumber, etag: part.etag });
   }
+  if (m === 'PUT' && p.length >= 5 && p[3] === 'files') {
+    const rel = p.slice(4).join('/');
+    if (meta.status !== 'uploading') return fail('올리는 중인 장면이 아닙니다', 400);
+    if (!SCENE_FILE.test(rel)) return fail('장면 파일 이름이 아닙니다', 400);
+    const len = parseInt(req.headers.get('Content-Length') || '0', 10);
+    if (!len || len > FILE_MAX) return fail('파일 크기가 맞지 않습니다', 413);
+    const o = await env.BUCKET.put(`scenes/${id}/scene/${rel}`, req.body, { httpMetadata: { contentType: TYPES[rel.split('.').pop().toLowerCase()] } });
+    return json({ path: rel, size: o.size });
+  }
   if (m === 'POST' && p.length === 4 && p[3] === 'complete') {
-    if (meta.status !== 'uploading' || !meta.upload) return fail('올리는 중인 장면이 아닙니다', 400);
     const body = await req.json().catch(() => ({}));
+    if (Array.isArray(body.files)) {
+      if (meta.status !== 'uploading') return fail('올리는 중인 장면이 아닙니다', 400);
+      const have = new Map((await listAll(env, `scenes/${id}/scene/`)).map((o) => [o.key.slice(`scenes/${id}/scene/`.length), o.size]));
+      const names = body.files.map(String);
+      if (!names.includes('lod-meta.json') || !names.every((x) => have.has(x))) return fail('빠진 파일이 있습니다', 400);
+      const size = names.reduce((s, x) => s + have.get(x), 0);
+      return json(pub(await writeMeta(env, id, { status: 'ready', format: 'lod', light_size: size, files: names.length })));
+    }
+    if (meta.status !== 'uploading' || !meta.upload) return fail('올리는 중인 장면이 아닙니다', 400);
     const parts = (body.parts || []).map((x) => ({ partNumber: +x.n, etag: String(x.etag) })).sort((a, b) => a.partNumber - b.partNumber);
     if (!parts.length) return fail('조각이 없습니다', 400);
     const mp = env.BUCKET.resumeMultipartUpload(`scenes/${id}/scene.splat`, meta.upload);
@@ -151,7 +188,8 @@ async function handle(req, env) {
   }
   if (m === 'DELETE' && p.length === 3) {
     if (meta.upload) { try { await env.BUCKET.resumeMultipartUpload(`scenes/${id}/scene.splat`, meta.upload).abort(); } catch (e) { /* gone */ } }
-    await env.BUCKET.delete([`scenes/${id}/scene.splat`, `scenes/${id}/thumb.jpg`, `scenes/${id}/meta.json`]);
+    const keys = (await listAll(env, `scenes/${id}/`)).map((o) => o.key);
+    for (let i = 0; i < keys.length; i += 1000) await env.BUCKET.delete(keys.slice(i, i + 1000));
     return json({ ok: true });
   }
   return fail('없는 주소', 404);

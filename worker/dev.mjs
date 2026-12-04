@@ -46,9 +46,23 @@ const BUCKET = {
   },
   async delete(keys) { for (const k of [].concat(keys)) { for (const f of [file(k), `${file(k)}.__meta`]) if (fs.existsSync(f)) fs.rmSync(f); } },
   async list({ prefix = '', delimiter, cursor } = {}) {
-    const dir = file(prefix.replace(/\/$/, '')), out = new Set();
-    if (fs.existsSync(dir)) for (const d of fs.readdirSync(dir, { withFileTypes: true })) if (d.isDirectory()) out.add(`${prefix}${d.name}/`);
-    return { objects: [], delimitedPrefixes: [...out], truncated: false };
+    const dir = file(prefix.replace(/\/$/, ''));
+    if (delimiter) {
+      const out = new Set();
+      if (fs.existsSync(dir)) for (const d of fs.readdirSync(dir, { withFileTypes: true })) if (d.isDirectory()) out.add(`${prefix}${d.name}/`);
+      return { objects: [], delimitedPrefixes: [...out], truncated: false };
+    }
+    const objects = [];
+    const walk = (f, key) => {
+      if (!fs.existsSync(f)) return;
+      for (const d of fs.readdirSync(f, { withFileTypes: true })) {
+        if (d.name.endsWith('.__meta')) continue;
+        if (d.isDirectory()) walk(path.join(f, d.name), `${key}${d.name}/`);
+        else objects.push({ key: `${key}${d.name}`, size: fs.statSync(path.join(f, d.name)).size });
+      }
+    };
+    walk(dir, prefix.endsWith('/') ? prefix : `${prefix}/`);
+    return { objects, delimitedPrefixes: [], truncated: false };
   },
   async createMultipartUpload(key, opts) {
     const uploadId = crypto.randomUUID(); uploads.set(uploadId, { key, opts, parts: new Map() });

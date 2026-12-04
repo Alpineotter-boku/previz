@@ -2,13 +2,13 @@
 //
 //   GET    /api/info                       { backend: 'local' | 'cloud', write: bool }  (write: may this key change things)
 //   GET    /api/scenes                     all scenes, newest first;  GET /api/scenes/<id>  one
-//   POST   /api/scenes                     { name, file_name, info }  -> new scene (status 'uploading') + part size
-//   PUT    /api/scenes/<id>/parts/<n>      one piece of scene.splat (n from 1; all pieces the same size but the last)
-//   POST   /api/scenes/<id>/complete       { parts: [{ n, etag }] }   -> status 'ready'
+//   POST   /api/scenes                     { name, file_name, info }  -> new scene (status 'uploading')
+//   PUT    /api/scenes/<id>/files/<path>   one file of the scene: lod-meta.json or <level>_<n>/<name>.webp|json
+//   POST   /api/scenes/<id>/complete       { files: [path, ...] }     -> status 'ready'
 //   POST   /api/scenes/<id>/thumb          JPEG  (?auto=1: the viewer's first render; kept only if no cover was chosen)
 //   POST   /api/scenes/<id>                { name } rename, { view: { eye, target } } start view
 //   DELETE /api/scenes/<id>
-//   GET    /files/<id>/scene.splat · /files/<id>/thumb.jpg
+//   GET    /files/<id>/scene/<path> · /files/<id>/thumb.jpg    (scene.splat: scenes from the first version)
 // Writes need the upload key (header X-Previz-Key) online; locally anything goes.
 import { API_BASE_DEFAULT } from './config.js';
 
@@ -49,31 +49,35 @@ export const remove = (id) => call('DELETE', `api/scenes/${encodeURIComponent(id
 export const putThumb = (id, blob, auto = false) => call('POST', `api/scenes/${encodeURIComponent(id)}/thumb${auto ? '?auto=1' : ''}`, blob, { type: 'image/jpeg' });
 
 /**
- * Store a converted scene: create it, send scene.splat in pieces (each retried a few times), finish, add the cover.
- * onProgress(frac) follows the bytes sent.
+ * Store a converted scene: create it, send its files (a few at a time, each retried), add the cover, finish.
+ * files: [[path, ArrayBuffer]] (lod-meta.json and its <level>_<n>/ SOG files). onProgress(frac) follows the bytes sent.
  */
-export async function uploadScene({ name, fileName, splat, thumb, info: sceneInfo }, onProgress) {
+export async function uploadScene({ name, fileName, files, thumb, info: sceneInfo }, onProgress) {
   const created = await call('POST', 'api/scenes', { name, file_name: fileName, info: sceneInfo });
-  const id = created.id, size = created.part_size || 50 * 1024 * 1024;
-  const total = splat.byteLength, parts = [];
-  let sent = 0;
-  try {
-    for (let n = 1, off = 0; off < total; n++, off += size) {
-      const piece = new Blob([new Uint8Array(splat, off, Math.min(size, total - off))]);
-      let res = null;
-      for (let attempt = 1; ; attempt++) {
-        try { res = await putWithProgress(`api/scenes/${encodeURIComponent(id)}/parts/${n}`, piece, (b) => onProgress((sent + b) / total)); break; } catch (e) {
-          if (attempt >= 4 || e.status === 401 || e.status === 403) throw e;
-          await new Promise((r) => setTimeout(r, 1000 * attempt));
-        }
+  const id = created.id;
+  const total = files.reduce((s, [, b]) => s + b.byteLength, 0), inFlight = new Map();
+  let done = 0;
+  const report = () => onProgress((done + [...inFlight.values()].reduce((s, v) => s + v, 0)) / total);
+  const sendOne = async ([path, buf]) => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await putWithProgress(`api/scenes/${encodeURIComponent(id)}/files/${path}`, new Blob([buf]), (b) => { inFlight.set(path, b); report(); });
+        break;
+      } catch (e) {
+        if (attempt >= 4 || e.status === 400 || e.status === 401 || e.status === 403 || e.status === 413) throw e;
+        await new Promise((r) => setTimeout(r, 1000 * attempt));
       }
-      parts.push({ n, etag: res.etag });
-      sent += piece.size;
-      onProgress(sent / total);
     }
+    inFlight.delete(path);
+    done += buf.byteLength;
+    report();
+  };
+  try {
+    const queue = files.slice();
+    await Promise.all(Array.from({ length: 4 }, async () => { while (queue.length) await sendOne(queue.shift()); }));
     // rough cover before finishing: the viewer's first real render may still replace it
     if (thumb) await putThumb(id, thumb).catch(() => {});
-    await call('POST', `api/scenes/${encodeURIComponent(id)}/complete`, { parts });
+    await call('POST', `api/scenes/${encodeURIComponent(id)}/complete`, { files: files.map(([p]) => p) });
     return id;
   } catch (e) {
     await remove(id).catch(() => {});

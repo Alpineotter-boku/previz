@@ -3,27 +3,26 @@
 usage: python server.py [port]          then open http://localhost:8090
 
 It speaks the same API as the online library (worker/worker.js on Cloudflare R2; see api.js), so the pages work
-the same here and on GitHub Pages. The browser converts a PLY to a light .splat itself (convert-worker.js) and
-sends that in pieces; this server only stores.
+the same here and on GitHub Pages. The browser converts a PLY itself (vendor/st/convert-lod.js) into SuperSplat's
+streamed LOD format and sends those files one by one; this server only stores.
 
 Library on disk: library/<id>/
-  scene.splat    the light copy the viewer opens
+  scene/         lod-meta.json + <level>_<n>/ folders of SOG files: what the viewer streams
   thumb.jpg      cover image
   meta.json      name, sizes, splat counts, status, start view
-  source.ply     only for scenes added with the older whole-PLY upload (PUT /api/upload, converted by convert.py)
+  scene.splat    scenes from the first version (a single light file; the viewer asks for a new upload)
 Deleting moves a scene to library/_trash (not erased).
 """
 import http.server
 import json
 import os
-import queue
 import random
+import re
 import shutil
 import socketserver
 import sys
 import threading
 import time
-import traceback
 import urllib.parse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -31,11 +30,10 @@ LIB = os.path.join(ROOT, "library")
 TRASH = os.path.join(LIB, "_trash")
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8090
 PART_SIZE = 50 * 1024 * 1024
+FILE_MAX = 95 * 1024 * 1024            # one file of a scene (the online Worker takes up to 100 MB a request)
 os.makedirs(LIB, exist_ok=True)
-sys.path.insert(0, ROOT)
 
 LOCK = threading.Lock()
-JOBS = queue.Queue()
 
 
 def meta_path(sid):
@@ -66,7 +64,8 @@ def public(m):
     thumb = os.path.join(LIB, sid, "thumb.jpg")
     m = {k: v for k, v in m.items() if k != "upload"}
     m["thumb"] = f"files/{sid}/thumb.jpg?v={int(os.path.getmtime(thumb))}" if os.path.exists(thumb) else None
-    m["file"] = f"files/{sid}/scene.splat" if m.get("status") == "ready" else None
+    ready = m.get("status") == "ready"
+    m["file"] = (f"files/{sid}/scene/lod-meta.json" if m.get("format") == "lod" else f"files/{sid}/scene.splat") if ready else None
     return m
 
 
@@ -78,26 +77,8 @@ def valid_id(sid):
     return bool(sid) and sid != "_trash" and all(ch.isalnum() or ch == "-" for ch in sid) and os.path.isdir(os.path.join(LIB, sid))
 
 
-def worker():
-    """Server-side conversion, only for the older whole-PLY upload."""
-    import convert
-    while True:
-        sid = JOBS.get()
-        d = os.path.join(LIB, sid)
-        try:
-            write_meta(sid, status="converting", progress=0.0, step="변환 중")
-            last = [0.0]
-
-            def prog(f, msg=""):
-                if f - last[0] >= 0.02 or f >= 1:
-                    last[0] = f
-                    write_meta(sid, progress=round(f, 3), step=msg)
-
-            info = convert.convert(os.path.join(d, "source.ply"), d, prog)
-            write_meta(sid, status="ready", progress=1.0, step="", thumb_auto=True, **info)
-        except Exception as e:
-            traceback.print_exc()
-            write_meta(sid, status="error", error=str(e))
+# a scene's own files: lod-meta.json and <level>_<n>/<name>.webp|json, nothing else
+SCENE_FILE = re.compile(r"^(lod-meta.json|[0-9]{1,3}_[0-9]{1,6}/[a-z0-9_]{1,40}.(webp|json))$", re.I)
 
 
 def tidy_on_start():
@@ -105,16 +86,13 @@ def tidy_on_start():
         m = read_meta(sid) if sid != "_trash" else None
         if not m:
             continue
-        if m.get("status") in ("queued", "converting") and os.path.exists(os.path.join(LIB, sid, "source.ply")):
-            write_meta(sid, status="queued", progress=0.0)
-            JOBS.put(sid)
-        elif m.get("status") in ("uploading", "queued", "converting"):
+        if m.get("status") in ("uploading", "queued", "converting"):
             write_meta(sid, status="error", error="업로드가 끝나지 않았습니다")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
-                      ".js": "text/javascript", ".splat": "application/octet-stream", ".ply": "application/octet-stream"}
+                      ".js": "text/javascript", ".mjs": "text/javascript", ".webp": "image/webp", ".wasm": "application/wasm", ".json": "application/json", ".splat": "application/octet-stream", ".ply": "application/octet-stream"}
 
     def __init__(self, *a, **k):
         super().__init__(*a, directory=ROOT, **k)
@@ -162,12 +140,50 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if len(parts) == 3 and valid_id(parts[2]) and read_meta(parts[2]):
                 return self._json(public(read_meta(parts[2])))
             return self._json({"error": "없는 장면"}, 404)
-        if parts[:1] == ["files"] and len(parts) == 3 and valid_id(parts[1]) and parts[2] in ("scene.splat", "thumb.jpg"):
-            self.path = f"/library/{parts[1]}/{parts[2]}"
-            return super().do_GET()
+        if parts[:1] == ["files"] and len(parts) >= 3 and valid_id(parts[1]):
+            rest = "/".join(parts[2:])
+            if rest in ("scene.splat", "thumb.jpg") or (parts[2] == "scene" and SCENE_FILE.match("/".join(parts[3:]))):
+                self.path = f"/library/{parts[1]}/{rest}"
+                return super().do_GET()
+            return self.send_error(404)
         if parts[:1] == ["library"]:
             return self.send_error(404)
+        if self.headers.get("Range", "").startswith("bytes=") and self._range():
+            return
         return super().do_GET()
+
+    def _range(self):
+        """One byte range of a static file (lets a page read a big local file in pieces)."""
+        path = self.translate_path(self.path)
+        if not os.path.isfile(path):
+            return False
+        size = os.path.getsize(path)
+        a, _, b = self.headers["Range"][6:].split(",")[0].partition("-")
+        try:
+            start, end = (int(a), int(b) if b else size - 1) if a else (size - int(b), size - 1)
+        except ValueError:
+            return False
+        if start < 0 or start >= size or end < start:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.end_headers()
+            return True
+        end = min(end, size - 1)
+        self.send_response(206)
+        self.send_header("Content-Type", self.guess_type(path))
+        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.end_headers()
+        with open(path, "rb") as f:
+            f.seek(start)
+            left = end - start + 1
+            while left > 0:
+                chunk = f.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+        return True
 
     # --------------------------------------------------------------- uploads
     def do_PUT(self):
@@ -183,40 +199,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 f.write(body)
             os.replace(p + ".tmp", p)
             return self._json({"n": n, "etag": f"{n}-{len(body)}"})
-        if parts == ["api", "upload"]:
-            return self._legacy_upload(qs)
+        if len(parts) >= 5 and parts[:2] == ["api", "scenes"] and parts[3] == "files" and valid_id(parts[2]):
+            rel = "/".join(parts[4:])
+            if not SCENE_FILE.match(rel):
+                return self._json({"error": "장면 파일 이름이 아닙니다"}, 400)
+            try:
+                body = self._body(FILE_MAX)
+            except ValueError:
+                return self._json({"error": "파일이 너무 큽니다"}, 413)
+            p = os.path.join(LIB, parts[2], "scene", *rel.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p + ".tmp", "wb") as f:
+                f.write(body)
+            os.replace(p + ".tmp", p)
+            return self._json({"path": rel, "size": len(body)})
         return self.send_error(404)
-
-    def _legacy_upload(self, qs):
-        name = (qs.get("name") or ["scene.ply"])[0]
-        n = int(self.headers.get("Content-Length") or 0)
-        if n <= 0:
-            return self._json({"error": "빈 파일"}, 400)
-        sid = new_id()
-        d = os.path.join(LIB, sid)
-        os.makedirs(d)
-        write_meta(sid, id=sid, name=os.path.splitext(os.path.basename(name))[0], file_name=os.path.basename(name),
-                   created=time.strftime("%Y-%m-%dT%H:%M:%S"), source_size=n, status="uploading", progress=0.0)
-        got = 0
-        try:
-            with open(os.path.join(d, "source.ply.part"), "wb") as f:
-                while got < n:
-                    buf = self.rfile.read(min(8 << 20, n - got))
-                    if not buf:
-                        break
-                    if got == 0 and not buf.startswith(b"ply"):
-                        raise ValueError("PLY 파일이 아닙니다")
-                    f.write(buf)
-                    got += len(buf)
-            if got < n:
-                raise ValueError("업로드가 중간에 끊겼습니다")
-            os.replace(os.path.join(d, "source.ply.part"), os.path.join(d, "source.ply"))
-        except Exception as e:
-            shutil.rmtree(d, ignore_errors=True)
-            return self._json({"error": str(e)}, 400)
-        m = write_meta(sid, status="queued", progress=0.0)
-        JOBS.put(sid)
-        return self._json(public(m))
 
     # --------------------------------------------------------------- create / finish / edit
     def do_POST(self):
@@ -237,8 +234,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_error(404)
         sid = parts[2]
         if len(parts) == 4 and parts[3] == "complete":
-            req = json.loads(self._body(1 << 20) or b"{}")
+            req = json.loads(self._body(4 << 20) or b"{}")
             d = os.path.join(LIB, sid)
+            if "files" in req:                                     # a streamed LOD scene, sent file by file
+                names = [str(x) for x in req.get("files") or []]
+                if "lod-meta.json" not in names or not all(SCENE_FILE.match(x) and os.path.isfile(os.path.join(d, "scene", *x.split("/"))) for x in names):
+                    return self._json({"error": "빠진 파일이 있습니다"}, 400)
+                size = sum(os.path.getsize(os.path.join(d, "scene", *x.split("/"))) for x in names)
+                return self._json(public(write_meta(sid, status="ready", format="lod", light_size=size, files=len(names))))
             ns = sorted(int(p["n"]) for p in req.get("parts", []))
             if not ns or ns != list(range(1, len(ns) + 1)) or not all(os.path.exists(os.path.join(d, f"part-{n:05d}")) for n in ns):
                 return self._json({"error": "빠진 조각이 있습니다"}, 400)
@@ -288,7 +291,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return self._json({"ok": True})
 
 
-INFO_KEYS = {"splats_source", "splats", "sh_degree", "up", "view", "light_size", "convert_secs", "source_size"}
+INFO_KEYS = {"splats_source", "splats", "sh_degree", "up", "view", "light_size", "convert_secs", "source_size",
+             "format", "lod_counts", "files", "gpu"}
 
 
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -297,7 +301,6 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 if __name__ == "__main__":
-    threading.Thread(target=worker, daemon=True).start()
     tidy_on_start()
     print(f"Previz studio: http://localhost:{PORT}")
     Server(("", PORT), Handler).serve_forever()

@@ -1,212 +1,80 @@
-// Scene viewer: opens a library scene (light .splat, already Y-up), orbit / fly controls like the SuperSplat
-// viewer, and a camera mode that works like a director's viewfinder (Cadrage, Artemis): pick an aspect ratio and a
-// lens, the screen shows exactly that frame.
-// Rendering: GaussianSplats3D (mkkellogg, MIT) on three.js, both in ./vendor.
-import * as THREE from 'three';
-import * as GS from '@mkkellogg/gaussian-splats-3d';
+// Scene viewer: the SuperSplat viewer itself (PlayCanvas, MIT; vendor/pc) on a library scene, streamed level by
+// level like superspl.at (LOD), with its controls, settings and VR. On top of it:
+//  - a camera mode that works like a director's viewfinder (Cadrage, Artemis): pick an aspect ratio and a lens,
+//    the screen shows exactly that frame
+//  - the scene name, back to the library, and (with the upload key) "this view as cover and start view"
+import { createViewer } from './vendor/pc/viewer.js';
+import { defaultSettings } from './vendor/pc/settings.js';
 import * as api from './api.js';
 
 const $ = (id) => document.getElementById(id);
-const root = $('viewer');
 const id = new URLSearchParams(location.search).get('id');
-let meta = null, viewer = null, ready = false, fullyLoaded = false, canWrite = false;
+let meta = null, viewer = null, camEntity = null, canWrite = false;
 
 // ================================================================= small helpers
 const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n || 0));
 let toastT = 0;
 function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2600); }
-function loading(text, frac, error = false) {
-  $('loadText').textContent = text || '';
-  $('loadText').classList.toggle('error', error);
-  $('loadBar').style.width = frac == null ? '0' : `${Math.round(frac * 100)}%`;
-  $('load').style.opacity = frac == null || frac >= 1 ? 0 : 1;
-}
+function message(text, error = false) { $('loadText').textContent = text || ''; $('loadText').classList.toggle('error', error); }
 
-// ================================================================= quality: half resolution while moving
-// splats are fill-rate bound: draw at 1 pixel per CSS pixel at most (like SuperSplat), half while moving
-const MAX_RATIO = Math.min(window.devicePixelRatio || 1, 1), MOVING_RATIO = 0.5, SETTLE_MS = 250;
-let appliedRatio = 0, lastMove = 0, holdFull = false;
-const lastCam = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
-function setPixelRatio(r) {
-  if (!viewer || Math.abs(r - appliedRatio) < 1e-3) return;
-  appliedRatio = r;
-  viewer.devicePixelRatio = r;
-  if (viewer.splatMesh) viewer.splatMesh.devicePixelRatio = r;
-  viewer.renderer.setPixelRatio(r);
-  viewer.forceRenderNextFrame();
-}
-function updateQuality(now) {
-  if (!viewer || !viewer.camera) return;
-  const c = viewer.camera;
-  if (c.position.distanceToSquared(lastCam.p) > 1e-10 || Math.abs(c.quaternion.dot(lastCam.q)) < 1 - 1e-9) lastMove = now;
-  lastCam.p.copy(c.position); lastCam.q.copy(c.quaternion);
-  setPixelRatio(holdFull || now - lastMove > SETTLE_MS ? MAX_RATIO : MOVING_RATIO);
-}
+const ICON = {
+  cam: '<svg viewBox="0 0 20 20"><rect x="2" y="6" width="11" height="9"/><path d="M13 9l5-3v9l-5-3"/><circle cx="5.5" cy="3.5" r="1.8"/><circle cx="10" cy="3.5" r="1.8"/></svg>',
+  cover: '<svg viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12"/><path d="M2.5 13l4-4 3 3 3-3 5 5"/><circle cx="13.5" cy="7.5" r="1.2"/></svg>',
+};
 
 // ================================================================= open the scene
 async function openScene() {
-  if (!id) { loading('장면이 지정되지 않았습니다', null, true); return; }
+  if (!id) { message('장면이 지정되지 않았습니다', true); return; }
   try { meta = await api.get(id); } catch (e) { meta = null; }
-  api.info().then((i) => { canWrite = !!i.write; $('cover').hidden = !canWrite; }).catch(() => {});
-  if (!meta) { loading('장면을 찾을 수 없습니다', null, true); return; }
-  if (meta.status !== 'ready') { loading('아직 변환 중입니다. 라이브러리에서 끝난 뒤 열어 주세요', null, true); return; }
+  if (!meta) { message('장면을 찾을 수 없습니다', true); return; }
+  if (meta.status !== 'ready') { message('아직 올리는 중입니다. 라이브러리에서 끝난 뒤 열어 주세요', true); return; }
   document.title = `${meta.name} — Previz`;
   $('name').textContent = meta.name;
-  $('sub').textContent = `${fmtCount(meta.splats)} 스플랫 · ${Math.round(meta.light_size / 1e6)} MB`;
+  const levels = meta.lod_counts ? ` · ${meta.lod_counts.length}단계` : '';
+  $('sub').textContent = `${fmtCount(meta.splats)} 스플랫${levels} · ${Math.round((meta.light_size || 0) / 1e6)} MB`;
+  if (meta.format !== 'lod') { message('첫 버전 형식(.splat)의 장면입니다. 원본 PLY를 다시 올려 주세요', true); return; }
 
-  const v = meta.view;
-  viewer = new GS.Viewer({
-    rootElement: root,
-    cameraUp: [0, 1, 0],
-    initialCameraPosition: v.eye,
-    initialCameraLookAt: v.target,
-    sharedMemoryForWorkers: false,          // plain static hosting works (no COOP/COEP headers needed)
-    sphericalHarmonicsDegree: 0,
-    halfPrecisionCovariancesOnGPU: true,
-    dynamicScene: false,
-    logLevel: GS.LogLevel ? GS.LogLevel.None : 0,
+  const settings = defaultSettings();
+  const v = meta.view || {};
+  if (v.eye && v.target) settings.cameras = [{ initial: { position: v.eye, target: v.target, fov: settings.cameras?.[0]?.initial?.fov || 75 } }];
+
+  viewer = await createViewer({
+    container: $('viewer'),
+    settings,
+    contentUrl: api.url(meta.file),
+    posterUrl: meta.thumb ? api.url(meta.thumb) : undefined,
+    noanim: true,                      // no camera animation: the start view, still, until you move
+    lang: 'ko',
   });
-  const c = viewer.controls;
-  if (c) {
-    c.rotateSpeed = 0.5; c.zoomSpeed = 0.8; c.maxPolarAngle = Math.PI * 0.92; c.minPolarAngle = 0.05;
-    c.enableDamping = false;                // no drift: the view stops the moment the mouse stops
-  }
-  appliedRatio = viewer.devicePixelRatio;
-  baseFov = viewer.camera.fov;
-  const t0 = performance.now();
-  viewer.start();                           // draw while the scene streams in
-  loading('불러오는 중 0%', 0);
-  try {
-    await viewer.addSplatScene(api.url(meta.file), {
-      format: GS.SceneFormat.Splat,
-      showLoadingUI: false,
-      progressiveLoad: true,                // shows the scene while it streams in (big splats come first)
-      splatAlphaRemovalThreshold: 5,
-      onProgress: (p) => {
-        if (fullyLoaded) return;
-        if (p < 100) { loading(`불러오는 중 ${Math.round(p)}%`, p / 100); return; }
-        fullyLoaded = true;
-        loading(null, 1);
-        console.log(`loaded in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
-        // first open: replace the converter's rough cover with a real render once every splat is in and sorted
-        if (meta.thumb_auto && canWrite) {
-          const wait = () => (viewer.getSplatMesh().getSplatCount() >= meta.splats ? setTimeout(() => saveCover({ auto: true }), 1500) : setTimeout(wait, 300));
-          wait();
-        }
-      },
-    });
-  } catch (e) {
-    console.error(e);
-    loading(`열 수 없습니다: ${e && e.message ? e.message : e}`, null, true);
-    return;
-  }
-  ready = true;                             // viewable now; the rest keeps streaming in
-  window.__viewer = viewer; window.__viewerReady = true;
+  window.__viewer = viewer;
+  mountOverlays();
+  viewer.events.on('loaded:changed', (loaded) => {
+    if (!loaded) return;
+    camEntity = viewer.app.root.findByName('camera');
+    // runs after the viewer has placed the camera each frame: camera mode sets the lens and the frame's offset
+    viewer.app.on('update', applyLens);
+    window.__viewerReady = true;
+    if (meta.thumb_auto && canWrite) autoCover();
+  });
 }
 
-// ================================================================= movement: orbit (library controls) or fly
-let mode = localStorage.getItem('previz:mode') || 'orbit';
-const keys = new Set();
-const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight'];
-// The splat library has debug keys (roll the horizon, change focal length, points, overlays): keep them out.
-const LIB_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'KeyF', 'KeyG', 'KeyO', 'KeyP', 'KeyC', 'KeyU', 'KeyI', 'Equal', 'Minus']);
-const fwd = new THREE.Vector3(), right = new THREE.Vector3(), step = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
-const speed = () => THREE.MathUtils.clamp((meta && meta.view.radius || 10) * 0.1, 1.2, 10);
-
-function setMode(m) {
-  mode = m; localStorage.setItem('previz:mode', m);
-  $('modeOrbit').setAttribute('aria-pressed', m === 'orbit');
-  $('modeFly').setAttribute('aria-pressed', m === 'fly');
-  if (viewer && viewer.controls && m === 'orbit') {
-    // orbit around what is straight ahead, a few metres away
-    viewer.camera.getWorldDirection(fwd);
-    viewer.controls.target.copy(viewer.camera.position).addScaledVector(fwd, 4);
-    viewer.controls.update();
-  }
-}
-
-function moveBy(v3) { viewer.camera.position.add(v3); if (viewer.controls) viewer.controls.target.add(v3); viewer.transitioningCameraTarget = false; }
-
-function updateKeys(dt) {
-  if (!ready || !keys.size) return;
-  const cam = viewer.camera;
-  cam.getWorldDirection(fwd); fwd.y = 0;
-  if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1);
-  fwd.normalize(); right.crossVectors(fwd, Y).normalize();
-  step.set(0, 0, 0);
-  if (keys.has('KeyW')) step.add(fwd);
-  if (keys.has('KeyS')) step.sub(fwd);
-  if (keys.has('KeyD')) step.add(right);
-  if (keys.has('KeyA')) step.sub(right);
-  if (keys.has('KeyE')) step.add(Y);      // E up, Q down
-  if (keys.has('KeyQ')) step.sub(Y);
-  if (!step.lengthSq()) return;
-  moveBy(step.normalize().multiplyScalar(speed() * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 3 : 1) * dt));
-}
-
-// fly: drag looks around in place, right-drag slides, wheel steps forward / back
-const fly = { on: false, button: 0, x: 0, y: 0 };
-const flying = () => mode === 'fly' && ready && viewer.controls;
-function keepTargetAhead() {
-  const cam = viewer.camera, d = Math.max(cam.position.distanceTo(viewer.controls.target), 0.5);
-  cam.getWorldDirection(fwd);
-  viewer.controls.target.copy(cam.position).addScaledVector(fwd, d);
-  viewer.transitioningCameraTarget = false;
-}
-root.addEventListener('pointerdown', (e) => {
-  if (!flying()) return;
-  e.stopPropagation();
-  Object.assign(fly, { on: true, button: e.button, x: e.clientX, y: e.clientY });
-  root.setPointerCapture(e.pointerId);
-}, true);
-root.addEventListener('pointermove', (e) => {
-  if (!fly.on || !flying()) return;
-  e.stopPropagation();
-  const dx = e.clientX - fly.x, dy = e.clientY - fly.y; fly.x = e.clientX; fly.y = e.clientY;
-  const cam = viewer.camera;
-  if (fly.button === 0) {
-    const k = 0.0042 * (cam.fov / 50);                       // long lenses turn slower, like a fluid head
-    const eu = new THREE.Euler().setFromQuaternion(cam.quaternion, 'YXZ');
-    eu.y -= dx * k; eu.x = THREE.MathUtils.clamp(eu.x - dy * k, -1.5, 1.5); eu.z = 0;
-    cam.quaternion.setFromEuler(eu);
-    keepTargetAhead();
-  } else {
-    const k = speed() * 0.004;
-    cam.getWorldDirection(fwd); right.crossVectors(fwd, Y).normalize();
-    moveBy(step.copy(right).multiplyScalar(-dx * k).addScaledVector(Y, dy * k));
-  }
-}, true);
-root.addEventListener('pointerup', (e) => {
-  if (!fly.on) return;
-  fly.on = false;
-  try { root.releasePointerCapture(e.pointerId); } catch (_) { /* fine */ }
-  if (flying()) e.stopPropagation();
-}, true);
-root.addEventListener('wheel', (e) => {
-  if (!flying()) return;
-  e.stopPropagation(); e.preventDefault();
-  viewer.camera.getWorldDirection(fwd);
-  moveBy(step.copy(fwd).multiplyScalar(-Math.sign(e.deltaY) * speed() * 0.25));
-}, { capture: true, passive: false });
-root.addEventListener('contextmenu', (e) => e.preventDefault());
-
-/** Horizon always level: no roll from any control. */
-function keepLevel() {
-  const cam = viewer.camera, up = cam.up;
-  if (Math.abs(up.x) > 1e-6 || Math.abs(up.z) > 1e-6 || up.y < 0.999999) { up.set(0, 1, 0); if (viewer.controls) viewer.controls.update(); }
-  const eu = new THREE.Euler().setFromQuaternion(cam.quaternion, 'YXZ');
-  if (Math.abs(eu.z) > 1e-4) { eu.z = 0; cam.quaternion.setFromEuler(eu); }
-}
-
-function goHome() {
-  if (!ready) return;
-  const v = meta.view;
-  viewer.camera.position.fromArray(v.eye);
-  viewer.camera.up.set(0, 1, 0);
-  viewer.controls.target.fromArray(v.target);
-  viewer.transitioningCameraTarget = false;
-  viewer.camera.lookAt(viewer.controls.target);
-  viewer.controls.update();
+/** Our overlays inside the viewer (so they stay in fullscreen), and our buttons in its toolbar. */
+function mountOverlays() {
+  const root = $('viewer').querySelector('.sse-viewer') || $('viewer');
+  const ui = root.querySelector('.sse-ui');
+  root.insertBefore($('cam'), ui);                                  // under the viewer's controls, over the scene
+  for (const el of [...$('overlays').children]) root.appendChild(el);
+  const bar = root.querySelector('.sse-buttonsContainer');
+  if (!bar) return;
+  const group = document.createElement('div');
+  group.className = 'sse-buttonGroup';
+  group.innerHTML = `<button id="camBtn" class="sse-controlButton pv-btn" title="카메라 모드 (C)">${ICON.cam}</button>`
+    + `<button id="coverBtn" class="sse-controlButton pv-btn" title="지금 화면을 표지·시작 시점으로" hidden>${ICON.cover}</button>`;
+  const spacer = bar.querySelector('.sse-spacer');
+  bar.insertBefore(group, spacer ? spacer.nextSibling : bar.firstChild);
+  $('camBtn').addEventListener('click', toggleCam);
+  $('coverBtn').addEventListener('click', () => saveCover());
+  $('coverBtn').hidden = !canWrite;
 }
 
 // ================================================================= camera mode (viewfinder)
@@ -215,11 +83,10 @@ const SENSOR_W = 24.89;
 const ASPECTS = [['2.39', '2.39'], ['2.00', '2:1'], ['1.85', '1.85'], ['1.78', '16:9'], ['1.33', '4:3'], ['1.00', '1:1'], ['0.5625', '9:16']];
 const LENSES = [14, 18, 21, 25, 32, 35, 40, 50, 65, 75, 85, 100, 135];
 const DEG = Math.PI / 180;
-let baseFov = 50;
 const camState = Object.assign({ on: false, aspect: '2.39', lens: 35 }, JSON.parse(localStorage.getItem('previz:cam') || '{}'));
 camState.on = false;
 const saveCamState = () => localStorage.setItem('previz:cam', JSON.stringify({ aspect: camState.aspect, lens: camState.lens }));
-let frameRect = null;
+const lens = { fov: 0, ox: 0, oy: 0 };          // vertical fov of the whole view, and the lens axis offset (clip space)
 
 function buildStrips() {
   $('aspects').innerHTML = ASPECTS.map(([v, l]) => `<button data-a="${v}">${l}</button>`).join('');
@@ -229,26 +96,20 @@ function buildStrips() {
 }
 
 function layoutCam() {
-  if (!camState.on || !viewer) return;
-  const W = innerWidth, H = innerHeight, a = parseFloat(camState.aspect);
+  if (!camState.on) return;
+  const box = $('viewer').getBoundingClientRect(), W = box.width, H = box.height, a = parseFloat(camState.aspect);
   // the frame fills the space between the title / lens label (top) and the aspect + lens strips (bottom)
-  const top = 100, bottom = H - $('aspects').getBoundingClientRect().top + 12, mx = Math.max(20, W * 0.03);
+  const top = 100, bottom = H - ($('aspects').getBoundingClientRect().top - box.top) + 12, mx = Math.max(20, W * 0.03);
   const availW = W - 2 * mx, availH = Math.max(80, H - top - bottom);
   const fw = Math.min(availW, availH * a), fh = fw / a;
   const x = (W - fw) / 2, y = top + (availH - fh) / 2;
-  frameRect = { x, y, w: fw, h: fh };
   Object.assign($('frame').style, { left: `${x}px`, top: `${y}px`, width: `${fw}px`, height: `${fh}px` });
-  // Lens axis through the frame's centre: render the screen as a window into a larger, centred image
-  // (three.js view offset). The lens's horizontal angle spans exactly the frame's width.
-  const cx = x + fw / 2, cy = y + fh / 2;
-  const fullW = 2 * Math.max(cx, W - cx), fullH = 2 * Math.max(cy, H - cy);
+  // the lens's horizontal angle spans exactly the frame's width, its axis through the frame's centre
   const hf = 2 * Math.atan(SENSOR_W / (2 * camState.lens));
-  const cam = viewer.camera;
-  cam.fov = 2 * Math.atan(Math.tan(hf / 2) * fullH / fw) / DEG;
-  cam.aspect = fullW / fullH;
-  cam.setViewOffset(fullW, fullH, fullW / 2 - cx, fullH / 2 - cy, W, H);
-  cam.updateProjectionMatrix();
-  viewer.forceRenderNextFrame();
+  const f = (fw / 2) / Math.tan(hf / 2);                    // focal length in CSS pixels
+  lens.fov = 2 * Math.atan((H / 2) / f) / DEG;
+  lens.ox = (x + fw / 2 - W / 2) / (W / 2);
+  lens.oy = -(y + fh / 2 - H / 2) / (H / 2);
   const label = $('camLabel');
   const al = ASPECTS.find((p) => p[0] === camState.aspect)[1];
   label.innerHTML = `<b>${camState.lens}mm</b><span>${al.includes(':') ? al : `${al} : 1`}</span><em>Super 35 · 수평 화각 ${(hf / DEG).toFixed(0)}°</em>`;
@@ -257,97 +118,96 @@ function layoutCam() {
   for (const b of $('lenses').children) b.setAttribute('aria-pressed', +b.dataset.l === camState.lens);
   const sel = $('lenses').querySelector('[aria-pressed="true"]');
   if (sel) sel.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (viewer) viewer.app.renderNextFrame = true;
+}
+
+/** After the viewer has set its camera for this frame: in camera mode, our lens and frame offset instead. */
+function applyLens() {
+  if (!camEntity || !camState.on || viewer.app.xr?.active) return;
+  const c = camEntity.camera;
+  c.horizontalFov = false;
+  c.fov = lens.fov;
+  const off = c.projectionOffset;
+  if (off.x !== -lens.ox || off.y !== -lens.oy) { off.set(-lens.ox, -lens.oy); c.projectionOffset = off; }
 }
 
 function enterCam() {
+  if (!camEntity) return;
   camState.on = true;
   $('cam').hidden = false;
-  $('camBtn').setAttribute('aria-pressed', 'true');
+  $('camBtn')?.classList.add('pv-on');
   layoutCam();
 }
 function exitCam() {
   camState.on = false;
   $('cam').hidden = true;
-  $('camBtn').setAttribute('aria-pressed', 'false');
-  if (viewer) {
-    const cam = viewer.camera;
-    cam.clearViewOffset(); cam.fov = baseFov; cam.aspect = innerWidth / innerHeight;
-    cam.updateProjectionMatrix(); viewer.forceRenderNextFrame();
-  }
+  $('camBtn')?.classList.remove('pv-on');
+  if (camEntity) { const off = camEntity.camera.projectionOffset; off.set(0, 0); camEntity.camera.projectionOffset = off; }
+  if (viewer) viewer.app.renderNextFrame = true;             // the viewer puts its own fov back next frame
 }
-function toggleCam() { if (camState.on) exitCam(); else if (ready) enterCam(); }
+function toggleCam() { if (camState.on) exitCam(); else enterCam(); }
 function stepLens(d) {
   const i = LENSES.indexOf(camState.lens);
-  camState.lens = LENSES[THREE.MathUtils.clamp((i < 0 ? 5 : i) + d, 0, LENSES.length - 1)];
+  camState.lens = LENSES[Math.min(LENSES.length - 1, Math.max(0, (i < 0 ? 5 : i) + d))];
   saveCamState(); layoutCam();
 }
 
 // ================================================================= cover image + start view
-function grab(w, h) {
-  // draw one full-resolution frame and copy it right away (the WebGL buffer is cleared after it is shown)
-  holdFull = true; setPixelRatio(MAX_RATIO);
-  viewer.update(); viewer.render();
-  const src = viewer.renderer.domElement, sx = src.width / innerWidth;
-  let r = camState.on && frameRect ? { ...frameRect } : { x: 0, y: 0, w: innerWidth, h: innerHeight };
-  const a = w / h;                                       // crop the region to the cover's 16:9
-  if (r.w / r.h > a) { const nw = r.h * a; r.x += (r.w - nw) / 2; r.w = nw; } else { const nh = r.w / a; r.y += (r.h - nh) / 2; r.h = nh; }
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d');
-  g.fillStyle = '#0d0d0d'; g.fillRect(0, 0, w, h);
-  g.drawImage(src, r.x * sx, r.y * sx, r.w * sx, r.h * sx, 0, 0, w, h);
-  holdFull = false;
+async function grab(w, h) {
+  // the viewer renders one frame offscreen at this size (supersampled)
+  const r = await viewer.captureFrame({ width: w, height: h });
+  const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
+  const c = document.createElement('canvas'); c.width = r.width; c.height = r.height;
+  c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer, 0, r.width * r.height * 4), r.width, r.height), 0, 0);
   return new Promise((res) => c.toBlob(res, 'image/jpeg', 0.86));
 }
 
+function currentView() {
+  const p = camEntity.getPosition(), f = camEntity.forward, mv = meta.view || {};
+  // keep the old start view's distance to its target, so orbiting still turns around something sensible
+  const d = mv.eye && mv.target ? Math.max(1, Math.hypot(mv.target[0] - mv.eye[0], mv.target[1] - mv.eye[1], mv.target[2] - mv.eye[2])) : 5;
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  return { eye: [p.x, p.y, p.z].map(r4), target: [p.x + f.x * d, p.y + f.y * d, p.z + f.z * d].map(r4) };
+}
+
 async function saveCover({ auto = false } = {}) {
-  if (!ready) return;
+  if (!camEntity) return;
   try {
     const blob = await grab(640, 360);
     await api.putThumb(id, blob, auto);
     if (auto) { meta.thumb_auto = false; return; }
-    const cam = viewer.camera; cam.getWorldDirection(fwd);
-    const target = mode === 'orbit' ? viewer.controls.target.toArray() : cam.position.clone().addScaledVector(fwd, 5).toArray();
-    meta.view = (await api.update(id, { view: { eye: cam.position.toArray(), target } })).view || meta.view;
+    meta.view = (await api.update(id, { view: currentView() })).view || meta.view;
     toast('지금 화면을 표지와 시작 시점으로 저장했습니다');
   } catch (e) {
     if (!auto) toast(e.status === 401 ? '라이브러리에서 업로드 키를 입력해야 저장할 수 있습니다' : `저장하지 못했습니다: ${e.message}`);
   }
 }
 
+/** First open: replace the converter's rough cover with a real render, once the detail has streamed in. */
+function autoCover() {
+  let waited = 0;
+  const tick = () => {
+    waited += 500;
+    if (viewer.state.progress >= 100 || waited > 20000) setTimeout(() => saveCover({ auto: true }), 2500);
+    else setTimeout(tick, 500);
+  };
+  tick();
+}
+
 // ================================================================= wiring
 window.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement) return;
-  if (LIB_KEYS.has(e.code)) e.stopImmediatePropagation();
-  if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey) toggleCam();
-  else if (e.code === 'Escape' && camState.on) exitCam();
-  else if (camState.on && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) { stepLens(e.code === 'ArrowRight' ? 1 : -1); e.preventDefault(); }
-  else if (e.code === 'KeyF' && !e.ctrlKey) toggleFull();
-  else if (MOVE_KEYS.includes(e.code)) { keys.add(e.code); e.preventDefault(); }
+  if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return;
+  // ours first (capture), so the viewer does not also act on them
+  if (e.code === 'KeyC') { toggleCam(); e.stopImmediatePropagation(); }
+  else if (e.code === 'Escape' && camState.on) { exitCam(); e.stopImmediatePropagation(); }
+  else if (camState.on && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
+    stepLens(e.code === 'ArrowRight' ? 1 : -1); e.preventDefault(); e.stopImmediatePropagation();
+  }
 }, true);
-window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => keys.clear());
 window.addEventListener('resize', () => { if (camState.on) requestAnimationFrame(layoutCam); });
-
-function toggleFull() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
-$('modeOrbit').addEventListener('click', () => setMode('orbit'));
-$('modeFly').addEventListener('click', () => setMode('fly'));
-$('camBtn').addEventListener('click', toggleCam);
-$('home').addEventListener('click', goHome);
-$('cover').addEventListener('click', () => saveCover());
-$('helpBtn').addEventListener('click', () => { $('help').hidden = !$('help').hidden; });
-$('full').addEventListener('click', toggleFull);
-
-let frames = 0, lastFps = performance.now(), lastTick = performance.now();
-function tick() {
-  const now = performance.now(), dt = Math.min((now - lastTick) / 1000, 0.1); lastTick = now;
-  if (ready) { updateKeys(dt); keepLevel(); updateQuality(now); }
-  frames++;
-  if (now - lastFps > 1000) { $('fps').textContent = ready ? `${Math.round(frames * 1000 / (now - lastFps))} fps` : ''; frames = 0; lastFps = now; }
-  requestAnimationFrame(tick);
-}
-requestAnimationFrame(tick);
+document.addEventListener('fullscreenchange', () => { if (camState.on) requestAnimationFrame(layoutCam); });
 
 buildStrips();
-setMode(mode);
-openScene();
-window.__cam = { enter: enterCam, exit: exitCam, state: camState, layout: layoutCam };
+api.info().then((i) => { canWrite = !!i.write; if ($('coverBtn')) $('coverBtn').hidden = !canWrite; }).catch(() => {});
+openScene().catch((e) => { console.error(e); message(`열 수 없습니다: ${e && e.message ? e.message : e}`, true); });
+window.__cam = { enter: enterCam, exit: exitCam, state: camState, layout: layoutCam, lens };

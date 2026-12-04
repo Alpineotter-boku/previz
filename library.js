@@ -1,5 +1,6 @@
 // Scene library: list (thumbnails or rows), add PLY files (button or drag and drop), rename, delete.
-// A PLY is converted here in the browser (convert-worker.js) and only the light .splat is sent, in pieces.
+// A PLY is converted here in the browser (vendor/st/convert-lod.js: SuperSplat's streamed LOD format) and only
+// the converted files are sent; the PLY stays on this computer.
 import * as api from './api.js';
 
 const $ = (id) => document.getElementById(id);
@@ -93,21 +94,22 @@ $('keyBtn').addEventListener('click', async () => {
   if (server.write) { api.setKey(''); await checkServer(); render(); toast('이 브라우저에서 업로드 키를 지웠습니다'); } else await ensureWrite();
 });
 
-// ------------------------------------------------------------------ add a PLY: convert here, send the light file
-function convertInWorker(file, onProgress) {
+// ------------------------------------------------------------------ add a PLY: convert here, send the converted files
+// src: { file } or, for automated checks, { url } of a PLY on a server that answers Range requests
+function convertInWorker(src, onProgress) {
   return new Promise((resolve, reject) => {
-    const w = new Worker('convert-worker.js');
+    const w = new Worker('vendor/st/convert-lod.js', { type: 'module' });
     w.onmessage = (e) => {
       const m = e.data;
       if (m.type === 'progress') onProgress(m.frac, m.step);
       else { w.terminate(); if (m.type === 'done') resolve(m); else reject(new Error(m.message)); }
     };
     w.onerror = (e) => { w.terminate(); reject(new Error(e.message || '변환 오류')); };
-    w.postMessage({ file });
+    w.postMessage({ ...src, base: new URL('./', location.href).href });
   });
 }
 
-async function addFile(file) {
+async function addFile(file, src = { file }) {
   if (!/\.ply$/i.test(file.name)) { toast(`${file.name}: .ply 파일만 올릴 수 있습니다`); return; }
   const tid = `job-${Math.random().toString(36).slice(2)}`;
   const job = { name: file.name.replace(/\.ply$/i, ''), size: file.size, step: '변환 중', frac: 0 };
@@ -116,10 +118,10 @@ async function addFile(file) {
   let lastDraw = 0;
   const draw = () => { const now = performance.now(); if (now - lastDraw > 200) { lastDraw = now; render(); } };
   try {
-    const r = await convertInWorker(file, (f, step) => { job.frac = f; job.step = step; draw(); });
+    const r = await convertInWorker(src, (f, step) => { job.frac = f; job.step = step; draw(); });
     job.step = '올리는 중'; job.frac = 0; render();
     await api.uploadScene({
-      name: job.name, fileName: file.name, splat: r.splat, thumb: r.thumb,
+      name: job.name, fileName: file.name, files: r.files, thumb: r.thumb,
       info: { ...r.info, source_size: file.size },
     }, (f) => { job.frac = f; draw(); });
   } catch (e) {
@@ -132,10 +134,11 @@ async function addFile(file) {
 async function addAll(files) {
   files = files.filter((f) => /\.ply$/i.test(f.name));
   if (!files.length || !(await ensureWrite())) return;
-  for (const f of files) await addFile(f);         // one at a time: each needs memory for its light copy
+  for (const f of files) await addFile(f);         // one at a time: each needs memory for its converted copy
 }
 function onPick(e) { addAll([...e.target.files]); e.target.value = ''; }
 window.__addFile = addFile;     // for automated checks
+window.__addUrl = (url, size) => addFile({ name: decodeURIComponent(url.split('/').pop()), size }, { url: new URL(url, location.href).href });
 
 $('file').addEventListener('change', onPick);
 let depth = 0;
