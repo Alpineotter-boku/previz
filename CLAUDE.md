@@ -1,0 +1,67 @@
+# Previz Studio — notes for working on this repo (any computer)
+
+A previz tool for 3DGS scenes: upload a .ply, browse a library (thumbnails / list), view it like superspl.at,
+frame shots with a camera mode (aspect + lens mm), and see the sun's path over the scene.
+Talk to the owner in Korean; keep UI text Korean.
+
+- Live site: https://alpineotter-boku.github.io/previz/ (GitHub Pages, branch `main`, root)
+- Online library API: https://previz-api.filmbybok.workers.dev (Cloudflare Worker `previz-api` + R2 bucket `previz-scenes`)
+- Pushing to `main` deploys the site. Commit / push only when the owner asks ("올려줘", "push it").
+
+## How it fits together
+
+| Piece | What it does |
+|---|---|
+| index.html · library.js · style.css | library page: list, upload, rename, delete |
+| vendor/st/convert-lod.js (from tools/convert-lod.src.js) | PLY → SuperSplat LOD + SOG, **in the browser** (Web Worker, WebGPU decimation). Only the converted files are uploaded |
+| viewer.html · viewer.js · viewer.css | the SuperSplat viewer (`@playcanvas/supersplat-viewer`, PlayCanvas) + our camera mode, cover save, sun button |
+| sun.js · geo.js | sun path overlay; GPS from original video/photo (read locally, never uploaded); NOAA sun position |
+| api.js · config.js | one API for both backends; config picks local (`''` on localhost) or the Worker |
+| server.py | local backend on http://localhost:8090 (`library/` folder, gitignored) |
+| worker/worker.js | online backend (R2). `worker/dev.mjs` runs it locally with a folder as R2 (port 8787, key `test`) |
+| tools/build.mjs | rebuilds vendor/ from `_deps/node_modules` (gitignored) |
+
+Scene meta (meta.json): name, splats, lod_counts, light_size, view {eye, target} (start view), thumb,
+format 'lod', geo {lat, lon, north, north_set, date, time, source}.
+
+## Run on a new computer
+
+```
+git clone https://github.com/Alpineotter-boku/previz.git
+cd previz
+python server.py            # any Python 3, no packages; then http://localhost:8090
+```
+- The local library starts empty (scenes in `library/` stay on the computer that made them). The online library is shared.
+- Only to change the converter or update PlayCanvas: `mkdir _deps; cd _deps; npm init -y; npm install playcanvas@2.24.3 @playcanvas/splat-transform@3.13.1 @playcanvas/supersplat-viewer@1.44.0 esbuild@0.25.12`, then `node tools/build.mjs` from the repo root.
+- Try the online setup locally: `node worker/dev.mjs` and open `http://localhost:8090/?api=http://localhost:8787`.
+
+## Things that bite
+
+- **worker/worker.js changes need a manual redeploy**: Cloudflare dashboard → Workers & Pages → previz-api → Edit code → paste the whole file → Deploy. Tell the owner every time it changes (copy it to their clipboard if on their machine).
+- The upload key (Worker secret `UPLOAD_KEY`) is never written anywhere in the repo or notes. The owner types it in the page.
+- Orientation: PLYs are converted so the viewer (which turns non-SOG content by Euler 0,0,180) shows them upright.
+  splat-transform's `processSource` applies its action list **last entry first**: `[[0,0,180], UP_EULER[up]]` = Rz180 · U · original.
+- SH bands are dropped (filterBands 0): palette k-means for SH is far too slow in the browser.
+- World up in the viewer is +Y. North in a scene = heading `geo.north` (deg): north = (sin θ, 0, −cos θ), east = (cos θ, 0, sin θ).
+- Camera mode moves the lens axis to the frame centre with `camera.projectionOffset` and sets a vertical fov each frame after the viewer's own update.
+- Files are CRLF in the working copy (core.autocrlf), except worker/worker.js (LF). In node edit scripts normalise `\r\n` first.
+  Writing regexes through a bash heredoc + JS template literal eats backslashes (`\d` → `d`): use the Edit tool for those lines.
+- Node's `fs.openAsBlob` reports wrong sizes for files over 8 GB; in tests read with `fs.readSync` instead.
+- Never modify the owner's original PLY / video files; tests use hard links under `_test/` (gitignored).
+
+## Where things stand (2026-12-04)
+
+Done and live:
+- PlayCanvas switch (LOD/SOG streaming); Gangnam 8.7M splats: 2 GB PLY → 203 MB, converted in ~2 min, ~48 fps on Intel Xe.
+- Camera mode: 7 aspects, 14–200 mm (Super 35); landscape phones get side strips.
+- Sun path: Insta360 .insv GPS works (Seoul Forest 024/025/026 have GPS, 023 has none); north set by hand.
+
+Not yet checked:
+- Phone video (.mov/.mp4 ISO 6709) and photo (EXIF) GPS reading with real files.
+- On a real iPhone (camera mode landscape, sun panel).
+- The online library may still hold an old-format (.splat) scene that the new viewer can't open; re-upload its PLY.
+
+Ideas / next:
+- VR: the SuperSplat viewer has WebXR (`viewer.startXR`); try on a Quest browser first, Unity only if needed.
+- Automatic north: match the Insta360 GPS track (thousands of fixes) with the capture's camera path.
+- The browser uses the Intel GPU on the owner's laptop; Windows graphics setting → browser "high performance" uses the RTX.

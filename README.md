@@ -11,6 +11,20 @@ C:\Users\iwant\anaconda3\python.exe C:\3DGS_VR_Project\Previz\server.py
 
 브라우저에서 **http://localhost:8090** 을 엽니다.
 
+## 다른 컴퓨터(집)에서 이어서 작업
+
+- **보기·올리기만**: 어디서든 https://alpineotter-boku.github.io/previz/ 를 열면 됩니다(올리기·이름 바꾸기·삭제는 업로드 키 입력).
+- **코드 작업**: Git과 Python 3(추가 패키지 없음)만 있으면 됩니다.
+  ```
+  git clone https://github.com/Alpineotter-boku/previz.git
+  cd previz
+  python server.py
+  ```
+  http://localhost:8090 의 로컬 라이브러리는 그 컴퓨터에서 새로 시작합니다(이 컴퓨터의 `library/` 폴더는 올라가지 않음).
+  작업 전 `git pull`, 끝나면 커밋·푸시해서 두 컴퓨터를 맞춥니다.
+- Claude Code로 이어 할 때는 저장소의 `CLAUDE.md`에 구조, 주의할 점, 진행 상황이 정리되어 있어 자동으로 읽힙니다.
+- 업로드 키는 어디에도 적혀 있지 않습니다. 직접 기억해 두세요(잊으면 Cloudflare의 Worker 설정에서 새로 정하면 됩니다).
+
 ## 쓰는 법
 
 - **올리기**: `PLY 올리기` 버튼, 또는 .ply 파일을 창에 끌어다 놓기. 브라우저가 슈퍼스플랫과 같은 단계별 스트리밍 형식으로 바꾼 뒤 올립니다(1.2 GB PLY 약 1분 30초, 그래픽 카드 사용).
@@ -49,7 +63,7 @@ C:\Users\iwant\anaconda3\python.exe C:\3DGS_VR_Project\Previz\server.py
 ## vendor 다시 만들기 (라이브러리 버전을 올릴 때만)
 
 ```
-cd _deps; npm install playcanvas @playcanvas/splat-transform @playcanvas/supersplat-viewer esbuild
+mkdir _deps; cd _deps; npm init -y; npm install playcanvas@2.24.3 @playcanvas/splat-transform@3.13.1 @playcanvas/supersplat-viewer@1.44.0 esbuild@0.25.12
 cd ..; node tools/build.mjs
 ```
 
