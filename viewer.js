@@ -81,7 +81,7 @@ function mountOverlays() {
 // One sensor for now: Super 35 (24.89 mm wide), the usual cinema format. Lens mm -> horizontal angle of the frame.
 const SENSOR_W = 24.89;
 const ASPECTS = [['2.39', '2.39'], ['2.00', '2:1'], ['1.85', '1.85'], ['1.78', '16:9'], ['1.33', '4:3'], ['1.00', '1:1'], ['0.5625', '9:16']];
-const LENSES = [14, 18, 21, 25, 32, 35, 40, 50, 65, 75, 85, 100, 135];
+const LENSES = [14, 18, 21, 25, 32, 35, 40, 50, 65, 75, 85, 100, 135, 150, 200];
 const DEG = Math.PI / 180;
 const camState = Object.assign({ on: false, aspect: '2.39', lens: 35 }, JSON.parse(localStorage.getItem('previz:cam') || '{}'));
 camState.on = false;
