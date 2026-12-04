@@ -1,0 +1,164 @@
+// Previz scene library on Cloudflare: this Worker in front of an R2 bucket. Same API as the local server.py
+// (see ../api.js). Pages (GitHub Pages) call it from the browser.
+//
+// Bindings (Cloudflare dashboard -> Worker -> Settings, or wrangler.toml):
+//   BUCKET      R2 bucket
+//   UPLOAD_KEY  secret: the key that allows uploading / renaming / deleting (anyone may look)
+//
+// R2 layout: scenes/<id>/meta.json · scenes/<id>/scene.splat · scenes/<id>/thumb.jpg
+// Uploads arrive as pieces (R2 multipart upload): a Worker request body is limited to 100 MB.
+
+const PART_SIZE = 50 * 1024 * 1024;
+const INFO_KEYS = ['splats_source', 'splats', 'sh_degree', 'up', 'view', 'light_size', 'convert_secs', 'source_size'];
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Previz-Key',
+  'Access-Control-Max-Age': '86400',
+};
+
+const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+const fail = (msg, status) => json({ error: msg }, status);
+
+function newId() {
+  const d = new Date(Date.now() + 9 * 3600e3).toISOString();      // Korea time in the id, like the local server
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let r = ''; for (const b of crypto.getRandomValues(new Uint8Array(4))) r += abc[b % abc.length];
+  return `${d.slice(0, 10).replace(/-/g, '')}-${d.slice(11, 19).replace(/:/g, '')}-${r}`;
+}
+const validId = (id) => typeof id === 'string' && /^[0-9a-z-]{6,40}$/.test(id);
+const nowKst = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19);
+
+async function readMeta(env, id) {
+  const o = await env.BUCKET.get(`scenes/${id}/meta.json`);
+  return o ? await o.json() : null;
+}
+async function writeMeta(env, id, changes) {
+  const m = { ...(await readMeta(env, id) || {}), ...changes };
+  await env.BUCKET.put(`scenes/${id}/meta.json`, JSON.stringify(m), { httpMetadata: { contentType: 'application/json' } });
+  return m;
+}
+function pub(m) {
+  const { upload, ...rest } = m;
+  return {
+    ...rest,
+    thumb: m.thumb_v ? `files/${m.id}/thumb.jpg?v=${m.thumb_v}` : null,
+    file: m.status === 'ready' ? `files/${m.id}/scene.splat` : null,
+  };
+}
+
+/** Constant-time comparison of the given key with UPLOAD_KEY. */
+function canWrite(req, env) {
+  const k = req.headers.get('X-Previz-Key') || '', want = env.UPLOAD_KEY || '';
+  if (!want || k.length !== want.length) return false;
+  let d = 0; for (let i = 0; i < k.length; i++) d |= k.charCodeAt(i) ^ want.charCodeAt(i);
+  return d === 0;
+}
+
+async function handle(req, env) {
+  const u = new URL(req.url);
+  const p = u.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  const m = req.method;
+  if (m === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+
+  // ------------------------------------------------------------ reads (anyone)
+  if (m === 'GET' && p[0] === 'api' && p[1] === 'info' && p.length === 2) return json({ backend: 'cloud', write: canWrite(req, env) });
+  if (m === 'GET' && p[0] === 'api' && p[1] === 'scenes' && p.length === 2) {
+    const ids = [];
+    let cursor;
+    do {
+      const l = await env.BUCKET.list({ prefix: 'scenes/', delimiter: '/', cursor });
+      for (const pre of l.delimitedPrefixes) ids.push(pre.split('/')[1]);
+      cursor = l.truncated ? l.cursor : undefined;
+    } while (cursor);
+    const metas = (await Promise.all(ids.map((id) => readMeta(env, id)))).filter(Boolean);
+    metas.sort((a, b) => (a.created < b.created ? 1 : -1));
+    return json(metas.map(pub));
+  }
+  if (m === 'GET' && p[0] === 'api' && p[1] === 'scenes' && p.length === 3) {
+    const meta = validId(p[2]) && await readMeta(env, p[2]);
+    return meta ? json(pub(meta)) : fail('없는 장면', 404);
+  }
+  if ((m === 'GET' || m === 'HEAD') && p[0] === 'files' && p.length === 3 && validId(p[1]) && (p[2] === 'scene.splat' || p[2] === 'thumb.jpg')) {
+    const o = await env.BUCKET.get(`scenes/${p[1]}/${p[2]}`);
+    if (!o) return new Response('not found', { status: 404, headers: CORS });
+    const h = new Headers(CORS);
+    o.writeHttpMetadata(h);
+    h.set('ETag', o.httpEtag);
+    h.set('Content-Length', String(o.size));
+    // a scene file never changes (a new upload is a new id); covers change, their URL carries ?v=
+    h.set('Cache-Control', 'public, max-age=31536000, immutable');
+    return new Response(m === 'HEAD' ? null : o.body, { headers: h });
+  }
+
+  // ------------------------------------------------------------ writes (upload key)
+  if (p[0] !== 'api' || p[1] !== 'scenes') return fail('없는 주소', 404);
+  if (!canWrite(req, env)) return fail('업로드 키가 맞지 않습니다', 401);
+
+  if (m === 'POST' && p.length === 2) {
+    const body = await req.json().catch(() => ({}));
+    const id = newId();
+    const info = Object.fromEntries(Object.entries(body.info || {}).filter(([k]) => INFO_KEYS.includes(k)));
+    const mp = await env.BUCKET.createMultipartUpload(`scenes/${id}/scene.splat`, { httpMetadata: { contentType: 'application/octet-stream' } });
+    const meta = await writeMeta(env, id, {
+      ...info, id, name: String(body.name || 'scene').slice(0, 120), file_name: String(body.file_name || '').slice(0, 200),
+      created: nowKst(), status: 'uploading', thumb_auto: true, upload: mp.uploadId,
+    });
+    return json({ ...pub(meta), part_size: PART_SIZE });
+  }
+  const id = p[2];
+  if (!validId(id)) return fail('없는 장면', 404);
+  const meta = await readMeta(env, id);
+  if (!meta) return fail('없는 장면', 404);
+
+  if (m === 'PUT' && p.length === 5 && p[3] === 'parts') {
+    const n = parseInt(p[4], 10);
+    if (meta.status !== 'uploading' || !meta.upload || !(n >= 1 && n <= 10000)) return fail('올리는 중인 장면이 아닙니다', 400);
+    const len = parseInt(req.headers.get('Content-Length') || '0', 10);
+    if (!len || len > PART_SIZE) return fail('조각 크기가 맞지 않습니다', 413);
+    const mp = env.BUCKET.resumeMultipartUpload(`scenes/${id}/scene.splat`, meta.upload);
+    const part = await mp.uploadPart(n, req.body);
+    return json({ n: part.partNumber, etag: part.etag });
+  }
+  if (m === 'POST' && p.length === 4 && p[3] === 'complete') {
+    if (meta.status !== 'uploading' || !meta.upload) return fail('올리는 중인 장면이 아닙니다', 400);
+    const body = await req.json().catch(() => ({}));
+    const parts = (body.parts || []).map((x) => ({ partNumber: +x.n, etag: String(x.etag) })).sort((a, b) => a.partNumber - b.partNumber);
+    if (!parts.length) return fail('조각이 없습니다', 400);
+    const mp = env.BUCKET.resumeMultipartUpload(`scenes/${id}/scene.splat`, meta.upload);
+    const obj = await mp.complete(parts);
+    return json(pub(await writeMeta(env, id, { status: 'ready', upload: null, light_size: obj.size })));
+  }
+  if (m === 'POST' && p.length === 4 && p[3] === 'thumb') {
+    const buf = await req.arrayBuffer();
+    const b = new Uint8Array(buf);
+    if (b.length > 4 << 20 || b[0] !== 0xff || b[1] !== 0xd8) return fail('JPEG가 아닙니다', 400);
+    const auto = u.searchParams.get('auto') === '1';
+    if (auto && !meta.thumb_auto) return json(pub(meta));            // a cover was chosen already: keep it
+    await env.BUCKET.put(`scenes/${id}/thumb.jpg`, buf, { httpMetadata: { contentType: 'image/jpeg' } });
+    return json(pub(await writeMeta(env, id, { thumb_v: Date.now(), thumb_auto: !auto && meta.status === 'uploading' })));
+  }
+  if (m === 'POST' && p.length === 3) {
+    const body = await req.json().catch(() => ({}));
+    const changes = {};
+    if (typeof body.name === 'string' && body.name.trim()) changes.name = body.name.trim().slice(0, 120);
+    if (body.view && typeof body.view === 'object') {
+      const v = { ...(meta.view || {}) };
+      for (const k of ['eye', 'target']) if (Array.isArray(body.view[k]) && body.view[k].length === 3) v[k] = body.view[k].map(Number);
+      changes.view = v;
+    }
+    return json(pub(await writeMeta(env, id, changes)));
+  }
+  if (m === 'DELETE' && p.length === 3) {
+    if (meta.upload) { try { await env.BUCKET.resumeMultipartUpload(`scenes/${id}/scene.splat`, meta.upload).abort(); } catch (e) { /* gone */ } }
+    await env.BUCKET.delete([`scenes/${id}/scene.splat`, `scenes/${id}/thumb.jpg`, `scenes/${id}/meta.json`]);
+    return json({ ok: true });
+  }
+  return fail('없는 주소', 404);
+}
+
+export default {
+  async fetch(req, env) {
+    try { return await handle(req, env); } catch (e) { return fail(`서버 오류: ${e && e.message ? e.message : e}`, 500); }
+  },
+};

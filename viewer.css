@@ -1,0 +1,72 @@
+/* Viewer: full-screen scene, controls like the SuperSplat viewer (bottom toolbar), homepage type and accent. */
+:root { --accent: #1f5f91; --sans: Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", Arial, sans-serif;
+  --glass: rgba(20,20,20,.72); --glass-line: rgba(255,255,255,.12); }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0d0d; color: #fff; font-family: var(--sans); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; }
+#viewer { position: fixed; inset: 0; background: #0d0d0d; }
+#viewer > div { position: absolute; inset: 0; }
+
+/* top: back + title */
+.top { position: fixed; left: 16px; top: 14px; z-index: 5; display: flex; align-items: center; gap: 10px; pointer-events: none; }
+.back { pointer-events: auto; width: 38px; height: 38px; display: grid; place-items: center; background: var(--glass); border: 1px solid var(--glass-line); color: #fff; backdrop-filter: blur(8px); }
+.back svg { width: 16px; height: 16px; }
+.back:hover { background: rgba(40,40,40,.9); }
+.title { display: flex; flex-direction: column; line-height: 1.25; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
+.title b { font-size: 14.5px; font-weight: 650; letter-spacing: -0.02em; }
+.title span { font-size: 11.5px; color: rgba(255,255,255,.65); font-variant-numeric: tabular-nums; }
+
+/* loading */
+.load { position: fixed; left: 0; right: 0; top: 0; height: 3px; z-index: 6; }
+.load i { display: block; height: 100%; width: 0; background: var(--accent); box-shadow: 0 0 8px rgba(31,95,145,.8); transition: width .25s; }
+.load-text { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); z-index: 6; font-size: 12px; padding: 6px 12px; background: var(--glass); border: 1px solid var(--glass-line); }
+.load-text:empty { display: none; }
+.load-text.error { background: rgba(120,20,20,.9); }
+
+/* toolbar (bottom right, SuperSplat-like) */
+.toolbar { position: fixed; right: 16px; bottom: 16px; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--glass); border: 1px solid var(--glass-line); backdrop-filter: blur(10px); }
+.toolbar button { height: 36px; border: 0; background: none; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; padding: 0 11px; font-size: 12.5px; font-weight: 600; color: rgba(255,255,255,.82); }
+.toolbar button:hover { color: #fff; background: rgba(255,255,255,.08); }
+.toolbar button.icon { width: 36px; padding: 0; justify-content: center; }
+.toolbar svg { width: 18px; height: 18px; flex: none; }
+.seg { display: inline-flex; }
+.seg button[aria-pressed="true"] { background: rgba(255,255,255,.14); color: #fff; }
+.sep { width: 1px; height: 22px; background: var(--glass-line); margin: 0 4px; }
+.cam-btn[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.cam-btn[aria-pressed="true"]:hover { background: #2671ab; }
+
+.help { position: fixed; right: 16px; bottom: 66px; z-index: 5; width: 330px; padding: 14px 16px; background: var(--glass); border: 1px solid var(--glass-line); backdrop-filter: blur(10px); font-size: 12.5px; }
+.help h3 { margin: 0 0 8px; font-size: 13px; }
+.help dl { margin: 0; display: grid; grid-template-columns: 52px 1fr; gap: 6px 8px; }
+.help dt { color: rgba(255,255,255,.55); }
+.help dd { margin: 0; line-height: 1.5; }
+.fps { position: fixed; left: 16px; bottom: 14px; z-index: 4; font-size: 11px; color: rgba(255,255,255,.45); font-variant-numeric: tabular-nums; }
+.toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); z-index: 8; background: #fff; color: #111; font-size: 13px; font-weight: 600; padding: 9px 16px; }
+
+/* camera mode — viewfinder */
+.cam { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+.frame { position: absolute; box-shadow: 0 0 0 200vmax rgba(0,0,0,.74); outline: 1px solid rgba(255,255,255,.85); }
+.cross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%); }
+.cross::before, .cross::after { content: ""; position: absolute; background: rgba(255,255,255,.7); }
+.cross::before { left: 50%; top: 0; bottom: 0; width: 1px; }
+.cross::after { top: 50%; left: 0; right: 0; height: 1px; }
+.cam-label { position: absolute; display: flex; align-items: baseline; gap: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cam-label b { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+.cam-label span { font-size: 13px; color: rgba(255,255,255,.75); }
+.cam-label em { font-style: normal; font-size: 11.5px; color: rgba(255,255,255,.5); }
+.strips { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: auto; max-width: calc(100vw - 32px); }
+.strip { display: flex; gap: 2px; padding: 3px; background: var(--glass); border: 1px solid var(--glass-line); overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+.strip button { flex: none; border: 0; background: none; cursor: pointer; color: rgba(255,255,255,.75); font-variant-numeric: tabular-nums; }
+.aspects button { height: 26px; padding: 0 9px; font-size: 11.5px; font-weight: 600; }
+.lenses button { height: 32px; min-width: 42px; padding: 0 7px; font-size: 13px; font-weight: 700; }
+.lenses button small { font-size: 9.5px; font-weight: 500; margin-left: 1px; color: inherit; opacity: .7; }
+.strip button:hover { color: #fff; background: rgba(255,255,255,.08); }
+.strip button[aria-pressed="true"] { background: #fff; color: #111; }
+
+@media (max-width: 720px) {
+  .toolbar button span { display: none; }
+  .toolbar button { padding: 0 9px; }
+  .help { width: calc(100vw - 32px); }
+}
+
+[hidden] { display: none !important; }

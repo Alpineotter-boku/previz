@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Previz — 장면 라이브러리</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a class="brand" href="./">SPACE TO SCENE <span>/ 프리비즈</span></a>
+    <nav class="nav"><a class="on" href="./">라이브러리</a></nav>
+  </div>
+  <div class="subbar wrap"><b>PREVIZ STUDIO</b><span><span id="where"></span><button id="keyBtn" class="linkbtn" hidden>업로드 키 입력</button></span></div>
+</header>
+
+<main>
+  <section class="wrap lib-head">
+    <div>
+      <p class="kicker">Library</p>
+      <h1>장면 <span class="en">Scenes</span></h1>
+      <p class="lead">3DGS로 기록한 장소(.ply)를 올리고, 둘러보고, 카메라 앵글을 잡습니다.</p>
+    </div>
+    <div class="tools">
+      <span id="count" class="count"></span>
+      <div class="seg" role="group" aria-label="보기 방식">
+        <button id="asGrid" title="썸네일" aria-pressed="true"><svg viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="6" height="6"/><rect x="9" y="1" width="6" height="6"/><rect x="1" y="9" width="6" height="6"/><rect x="9" y="9" width="6" height="6"/></svg></button>
+        <button id="asList" title="목록" aria-pressed="false"><svg viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="2" width="14" height="2"/><rect x="1" y="7" width="14" height="2"/><rect x="1" y="12" width="14" height="2"/></svg></button>
+      </div>
+      <label class="btn primary"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 11V2M4 6l4-4 4 4M2 11v3h12v-3"/></svg>PLY 올리기<input id="file" type="file" accept=".ply" multiple hidden></label>
+    </div>
+  </section>
+  <div class="wrap"><hr class="rule"></div>
+  <section id="scenes" class="wrap scenes grid"></section>
+  <p class="wrap foot">PLY는 이 브라우저 안에서 둘러보기용 가벼운 파일(.splat, 약 1/8 크기)로 바뀐 뒤 그것만 올라갑니다. 원본 PLY는 내 컴퓨터에 그대로 남습니다.</p>
+</main>
+
+<div class="dropzone"><div>여기에 놓으면 PLY 파일을 올립니다</div></div>
+<script type="module" src="library.js"></script>
+</body>
+</html>
