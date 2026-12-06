@@ -207,6 +207,8 @@ async function handle(req, env) {
       const gone = (await listAll(env, `scenes/${id}/shots/`)).map((o) => o.key).filter((k) => !keep.has(k));
       if (gone.length) await env.BUCKET.delete(gone);               // images of shots that were deleted
     }
+    if (Array.isArray(body.people)) changes.people = body.people.slice(0, 100).map(cleanPerson).filter(Boolean);
+    if (Array.isArray(body.notes)) changes.notes = body.notes.slice(0, 300).map(cleanNote).filter(Boolean);
     return json(pub(await writeMeta(env, id, changes)));
   }
   if (m === 'DELETE' && p.length === 3) {
@@ -240,7 +242,32 @@ function cleanShot(s) {
   if (!eye || !target || !/^[0-9A-Za-z-]{1,6}$/.test(n) || !(lens >= 1 && lens <= 2000) || !/^[0-9.]{1,8}$/.test(aspect)) return null;
   const out = { id: s.id, n, eye, target, lens, aspect, v };
   if (/^#[0-9a-fA-F]{6}$/.test(color)) out.color = color.toLowerCase();
+  if (s.locked) out.locked = true;
   return out;
+}
+
+const colorOf = (v) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : null);
+const points = (v, most = 64) => {
+  if (!Array.isArray(v) || v.length < 1 || v.length > most) return null;
+  const pts = v.map(vec3);
+  return pts.every(Boolean) ? pts : null;
+};
+
+/** A person on set: name, colour, height (m), their blocking path (scene points) and which point they stand at */
+function cleanPerson(p) {
+  if (!p || typeof p.id !== 'string' || !SHOT_ID.test(p.id)) return null;
+  const path = points(p.path), h = +(p.h || 1.7), at = Math.trunc(+p.at || 0);
+  if (!path || !(h >= 0.3 && h <= 3)) return null;
+  return { id: p.id, name: String(p.name || '').slice(0, 40), color: colorOf(p.color) || '#ffffff', h: Math.round(h * 100) / 100,
+    at: Math.min(Math.max(at, 0), path.length - 1), path };
+}
+
+/** A plan-view note: text at a point, an arrow or a ruler (2 points), or an area (3+ points) */
+function cleanNote(n) {
+  if (!n || typeof n.id !== 'string' || !SHOT_ID.test(n.id)) return null;
+  const need = { text: 1, arrow: 2, ruler: 2, area: 3 }[n.kind], pts = points(n.pts);
+  if (!need || !pts || pts.length < need) return null;
+  return { id: n.id, kind: n.kind, color: colorOf(n.color) || '#ffffff', text: String(n.text || '').slice(0, 120), pts };
 }
 
 /** Height reference for camera heights: the floor's y in the scene, and metres per scene unit */

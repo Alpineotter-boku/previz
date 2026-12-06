@@ -3,10 +3,15 @@
 // back there with that lens and aspect. In the scene each shot is a camera marker in its colour: its label, which way
 // it looks (the frame's corners), and a dashed line down to the floor with its height.
 // Heights need the floor (one click). Scene units are taken as metres; "거리 맞추기" corrects that with a known length.
-// A shot's GPS position comes from the scene's location and north (sun path) plus the GPS anchor (default: origin).
+// A shot's GPS position comes from the scene's location and north (sun path) plus the GPS anchor (default: origin);
+// it opens in Google Maps (the app on phones), copies as text, and all shots show together on the field map (map.html).
+// Shots can also be moved, turned and added in the plan view (design.js, through update / add below): their pictures
+// are rendered again from their own pose (renderPose), with the people standing in the scene drawn in.
 // Stored with the scene: meta.shots [{ id, n, color, eye, target, lens, aspect, v }], meta.ground { y, scale,
 // scale_set, anchor }, pictures (the frame only) as shots/<id>.jpg; the info bar is drawn when a picture is downloaded,
 // so it always shows the current label, colour and height.
+
+import { sceneToGps, sceneBearing, googleMapsUrl } from './geo.js';
 
 const SENSOR_W = 24.89;                       // Super 35, as camera mode
 const RAD = Math.PI / 180;
@@ -22,7 +27,7 @@ const colorOf = (s) => s.color || COLORS[((parseInt(s.n, 10) || 1) - 1) % COLORS
 const ink = (hex) => { const v = parseInt(hex.slice(1), 16); return ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 > 150 ? '#111' : '#fff'; };
 const ymdhm = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 
-export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, getGeo, canWrite, cam }) {
+export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, getGeo, canWrite, cam, drawPeople }) {
   let shots = Array.isArray(meta.shots) ? meta.shots.slice() : [];
   let ground = meta.ground || null;
   let open = false, active = null, editing = null, busy = false, picking = null, firstPoint = null, lastKey = '';
@@ -39,6 +44,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     <p id="shotsEmpty" class="shots-empty">카메라 모드(C)에서 셔터를 누르면<br>지금 앵글이 번호와 함께 저장됩니다.</p>
     <div class="shots-ground">
       <p id="groundInfo"></p>
+      <div class="shots-row"><button id="fieldMap" class="sun-btn" title="모든 카메라 위치를 위성지도에 표시합니다. 링크를 스태프와 공유하세요">현장 지도 열기 · 링크 복사</button></div>
       <div class="shots-row" id="groundBtns"><button id="floorBtn" class="sun-chip">바닥 찍기</button><button id="scaleBtn" class="sun-chip">거리 맞추기</button><button id="anchorBtn" class="sun-chip" title="GPS 위치(촬영을 시작한 곳 등)에 해당하는 지점을 찍습니다">GPS 기준점</button></div>
     </div>`;
   root.appendChild(panel);
@@ -57,6 +63,14 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   q('#floorBtn').addEventListener('click', () => startPick('floor'));
   q('#scaleBtn').addEventListener('click', () => startPick('scale'));
   q('#anchorBtn').addEventListener('click', () => startPick('anchor'));
+  q('#fieldMap').addEventListener('click', () => {
+    if (!gpsOf([0, 0, 0])) { toast('해 동선 → 위치 · 북쪽 맞추기에서 장면 위치를 먼저 정해 주세요'); return; }
+    const u = new URL('map.html', location.href); u.search = '';
+    u.searchParams.set('id', id);
+    const apiParam = new URLSearchParams(location.search).get('api'); if (apiParam != null) u.searchParams.set('api', apiParam);
+    copy(u.href, '현장 지도 링크를 복사했습니다');
+    window.open(u.href, '_blank');
+  });
   q('#shotsList').addEventListener('click', (e) => {
     const li = e.target.closest('li'); if (!li) return;
     const s = shots.find((x) => x.id === li.dataset.id); if (!s) return;
@@ -66,6 +80,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     else if (e.target.closest('.shot-del')) remove(s);
     else if (e.target.closest('.shot-dl')) download(s);
     else if (e.target.closest('.shot-map')) openMap(s);
+    else if (e.target.closest('.shot-copy')) { const g = gpsOf(s.eye); if (g) copy(`${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}`, `컷 ${s.n} 위치를 복사했습니다`); }
     else if (e.target.closest('.shot-pen')) { editing = editing === s.id ? null : s.id; renderList(); }
     else go(s);
   });
@@ -91,14 +106,9 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   const scale = () => (ground && ground.scale) || 1;                     // metres per scene unit
   function height(eye) { return ground ? `${((eye[1] - ground.y) * scale()).toFixed(2)} m` : null; }
   /** Latitude / longitude of a scene point: the scene's GPS location is at the anchor, north per the sun path. */
-  function gpsOf(p) {
-    const g = getGeo();
-    if (!g || !Number.isFinite(g.lat)) return null;
-    const a = (ground && ground.anchor) || [0, 0], th = (g.north || 0) * RAD;
-    const dx = (p[0] - a[0]) * scale(), dz = (p[2] - a[1]) * scale();
-    const north = dx * Math.sin(th) - dz * Math.cos(th), east = dx * Math.cos(th) + dz * Math.sin(th);
-    const lat = g.lat + north / 111320;
-    return { lat, lon: g.lon + east / (111320 * Math.cos(lat * RAD)) };
+  const gpsOf = (p) => sceneToGps(p, getGeo(), ground);
+  async function copy(text, done) {
+    try { await navigator.clipboard.writeText(text); toast(done); } catch (e) { prompt('복사해서 쓰세요', text); }
   }
 
   // ---------------------------------------------------------------- list
@@ -110,8 +120,8 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
       const h = height(s.eye), c = colorOf(s);
       return `<li data-id="${s.id}" class="${s.id === active ? 'on' : ''}" style="--c:${c};--ink:${ink(c)}">
         <button class="shot-img" title="컷 ${esc(s.n)}로 이동"><img src="${esc(api.shotUrl(id, s))}" alt="컷 ${esc(s.n)}" loading="lazy"><b>${esc(label(s))}</b></button>
-        <div class="shot-meta"><span>${s.lens}mm · ${ASPECT_NAME[s.aspect] || s.aspect}${h ? ` · ${h}` : ''}</span>
-          ${hasGeo ? '<button class="shot-map" title="네이버 지도에서 카메라 위치 열기" aria-label="지도">지도</button>' : ''}
+        <div class="shot-meta"><span>${s.locked ? '<i class="lock" title="고정됨">●</i>' : ''}${s.lens}mm · ${ASPECT_NAME[s.aspect] || s.aspect}${h ? ` · ${h}` : ''}</span>
+          ${hasGeo ? '<button class="shot-map" title="Google 지도에서 카메라 위치 열기" aria-label="지도">지도</button><button class="shot-copy" title="GPS 좌표 복사" aria-label="좌표 복사">복사</button>' : ''}
           <button class="shot-dl" title="이미지 받기" aria-label="이미지 받기">↓</button>
           ${w ? '<button class="shot-pen" title="번호·색 바꾸기" aria-label="번호·색 바꾸기">✎</button><button class="shot-del" title="지우기" aria-label="지우기">✕</button>' : ''}</div>
         ${editing === s.id && w ? `<div class="shot-edit-box"><label>번호 <input name="n" value="${esc(s.n)}" maxlength="6"></label>
@@ -147,7 +157,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     try {
       const next = shots.reduce((m, x) => Math.max(m, parseInt(x.n, 10) || 0), 0) + 1;
       const s = { id: uid(), n: String(next), color: COLORS[(next - 1) % COLORS.length], ...cam.currentView(), lens: cam.state.lens, aspect: cam.state.aspect, v: Date.now() };
-      await api.putShot(id, s.id, await frame());
+      await api.putShot(id, s.id, await picture(s));
       await saveList([...shots, s]);
       active = s.id; renderList();
       if (!open) setOpen(true);
@@ -159,14 +169,59 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     }
   }
 
-  /** The frame as the viewfinder shows it, 1600 px on its long side. */
-  async function frame() {
-    const r = cam.frameRect();
-    const k = Math.min(1600 / Math.max(r.w, r.h), 4096 / r.W, 4096 / r.H);
-    const full = await cam.grabCanvas(Math.round(r.W * k), Math.round(r.H * k));
-    const c = document.createElement('canvas'); c.width = Math.round(r.w * k); c.height = Math.round(r.h * k);
-    c.getContext('2d').drawImage(full, Math.round(r.x * k), Math.round(r.y * k), c.width, c.height, 0, 0, c.width, c.height);
+  /** The shot's frame, rendered from its own pose with its lens (1600 px on the long side), people drawn in. */
+  async function picture(s) {
+    const c = await cam.renderPose(s);
+    drawPeople?.(c.getContext('2d'), projector(s, c.width, c.height));
     return new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+  }
+  /** Scene point -> pixel in a shot's picture (w x h), or null behind the lens. */
+  function projector(s, w, h) {
+    const f = norm(sub(s.target, s.eye)), r = norm(cross(f, [0, 1, 0])), u = cross(r, f);
+    const focal = (w / 2) / Math.tan(hfovDeg(s.lens) * RAD / 2);
+    return (p) => {
+      const d = sub(p, s.eye), z = d[0] * f[0] + d[1] * f[1] + d[2] * f[2];
+      if (z < 0.05) return null;
+      return [w / 2 + (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) * focal / z, h / 2 - (d[0] * u[0] + d[1] * u[1] + d[2] * u[2]) * focal / z];
+    };
+  }
+
+  // ---------------------------------------------------------------- edits from the plan view (design.js)
+  let saveT = 0, renderT = 0;
+  const stale = new Set();
+  /** Change a shot (pose, lens, lock …): saved shortly after, its picture rendered again once the edits settle.
+   *  live: only on screen for now (while dragging); the next update without it saves. */
+  function update(sid, changes, { picture: redo = true, live = false } = {}) {
+    shots = shots.map((x) => (x.id === sid ? { ...x, color: colorOf(x), ...changes } : x));
+    meta.shots = shots;
+    if (redo) stale.add(sid);
+    redraw();
+    if (live) return;
+    renderList();
+    if (!canWrite()) { toast('업로드 키가 없어 바꾼 내용이 저장되지 않습니다'); return; }
+    // saved as they are here (not replaced by the reply: newer edits may have come in meanwhile)
+    clearTimeout(saveT); saveT = setTimeout(() => api.update(id, { shots }).catch((e) => toast(`저장하지 못했습니다: ${e.message}`)), 500);
+    clearTimeout(renderT); renderT = setTimeout(rerender, 1200);
+  }
+  async function rerender() {
+    for (const sid of [...stale]) {
+      stale.delete(sid);
+      const s = shots.find((x) => x.id === sid); if (!s) continue;
+      try { await api.putShot(id, s.id, await picture(s)); update(sid, { v: Date.now() }, { picture: false }); }
+      catch (e) { toast(`그림을 다시 만들지 못했습니다: ${e.message}`); }
+    }
+  }
+  /** A new shot placed in the plan view. */
+  async function add(pose) {
+    if (!canWrite()) { toast('라이브러리에서 업로드 키를 입력해야 카메라를 추가할 수 있습니다'); return null; }
+    const next = shots.reduce((m, x) => Math.max(m, parseInt(x.n, 10) || 0), 0) + 1;
+    const s = { id: uid(), n: String(next), color: COLORS[(next - 1) % COLORS.length], lens: cam.state.lens, aspect: cam.state.aspect, ...pose, v: Date.now() };
+    try {
+      await api.putShot(id, s.id, await picture(s));
+      await saveList([...shots, s]);
+      active = s.id; renderList(); if (!open) setOpen(true);
+      return s;
+    } catch (e) { toast(`추가하지 못했습니다: ${e.message}`); return null; }
   }
 
   /** The saved frame with an info bar under it: label in its colour, lens, aspect, height, GPS, scene, time. */
@@ -226,13 +281,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   function openMap(s) {
     const p = gpsOf(s.eye);
     if (!p) { toast('해 동선 → 위치·북쪽 맞추기에서 장면 위치를 먼저 정해 주세요'); return; }
-    const lat = p.lat.toFixed(6), lon = p.lon.toFixed(6), name = encodeURIComponent(`${meta.name} 컷 ${s.n}`);
-    const web = `https://map.naver.com/p/search/${lat},${lon}`;
-    if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) { window.open(web, '_blank', 'noopener'); return; }
-    // the Naver Map app (URL scheme); if it is not installed the page stays visible and the web map opens instead
-    const t = setTimeout(() => { if (!document.hidden) location.href = web; }, 1500);
-    document.addEventListener('visibilitychange', () => clearTimeout(t), { once: true });
-    location.href = `nmap://place?lat=${lat}&lng=${lon}&name=${name}&appname=${encodeURIComponent(location.hostname || 'previz')}`;
+    window.open(googleMapsUrl(p.lat, p.lon), '_blank', 'noopener');      // phones: the Google Maps app when installed
   }
 
   // ---------------------------------------------------------------- floor, scale, GPS anchor: clicks on the scene
@@ -356,5 +405,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   return {
     draw, snap, setOpen, refresh: () => { renderList(); redraw(); },
     get open() { return open; }, get picking() { return !!picking; }, get ground() { return ground; },
+    get list() { return shots; }, get active() { return active; }, set active(v) { active = v; renderList(); redraw(); },
+    update, add, go, colorOf, height, gpsOf, bearing: (s) => sceneBearing(sub(s.target, s.eye), getGeo()),
   };
 }

@@ -2,7 +2,8 @@
 // level like superspl.at (LOD), with its controls, settings and VR. On top of it:
 //  - a camera mode that works like a director's viewfinder (Cadrage, Artemis): pick an aspect ratio and a lens,
 //    the screen shows exactly that frame
-//  - saved camera angles with their camera markers (shots.js), the sun path (sun.js)
+//  - saved camera angles with their camera markers (shots.js), the sun path (sun.js), plan / side / quarter views (plan.js),
+//    set design in the plan view: cameras, people and their blocking, notes (design.js)
 //  - the scene name, back to the library, and (with the upload key) "this view as cover and start view"
 import { createViewer } from './vendor/pc/viewer.js';
 import { defaultSettings } from './vendor/pc/settings.js';
@@ -10,10 +11,12 @@ import * as api from './api.js';
 import { createSun } from './sun.js';
 import { createShots } from './shots.js';
 import { createPlan } from './plan.js';
+import { createDesign } from './design.js';
+import { PROJECTION_PERSPECTIVE } from 'playcanvas';
 
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
-let meta = null, viewer = null, camEntity = null, canWrite = false, sun = null, shots = null, plan = null;
+let meta = null, viewer = null, camEntity = null, canWrite = false, sun = null, shots = null, plan = null, design = null;
 
 // ================================================================= small helpers
 const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n || 0));
@@ -59,8 +62,10 @@ async function openScene() {
     // runs after the viewer has placed the camera each frame: camera mode sets the lens and the frame's offset
     if (plan) viewer.app.on('update', plan.apply);                  // plan view: its own camera, and the compass
     viewer.app.on('update', applyLens);
+    viewer.app.on('update', applyForced);                           // a shot's own pose, while its picture renders
     if (sun) viewer.app.on('update', sun.draw);                    // after the lens: draws with this frame's camera
     if (shots) viewer.app.on('update', shots.draw);
+    if (design) viewer.app.on('update', design.draw);
     window.__viewerReady = true;
     if (meta.thumb_auto && canWrite) autoCover();
   });
@@ -91,7 +96,8 @@ function mountOverlays() {
   shots = createShots({
     root, ui, bar: group, meta, id, api, toast,
     getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite, getGeo: () => sun.geo,
-    cam: { state: camState, enter: enterCam, layout: layoutCam, frameRect: () => frameRect, grabCanvas: grab, currentView, flash },
+    cam: { state: camState, enter: enterCam, layout: layoutCam, currentView, flash, renderPose },
+    drawPeople: (g, proj) => design?.drawPeople(g, proj),
   });
   window.__shots = shots;
   plan = createPlan({
@@ -99,6 +105,12 @@ function mountOverlays() {
     onEnter: () => { exitCam(); if (sun.on) sun.toggle(false); },
   });
   window.__plan = plan;
+  design = createDesign({
+    root, ui, id, meta, api, toast, getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite,
+    plan, shots, cam: camState,
+  });
+  plan.setHandler(design.handle);
+  window.__design = design;
 }
 
 // ================================================================= camera mode (viewfinder)
@@ -196,6 +208,28 @@ function stepLens(d) {
 }
 
 // ================================================================= cover image + start view
+// ================================================================= a shot's picture from its own pose
+let forced = null;                 // { eye, target, lens, aspect } while renderPose runs
+/** After everything else this frame: the camera at the forced pose, plain perspective with that lens. */
+function applyForced() {
+  if (!forced || !camEntity) return;
+  const c = camEntity.camera, a = parseFloat(forced.aspect);
+  camEntity.setPosition(forced.eye[0], forced.eye[1], forced.eye[2]);
+  camEntity.lookAt(forced.target[0], forced.target[1], forced.target[2]);
+  c.projection = PROJECTION_PERSPECTIVE;
+  c.horizontalFov = false;
+  c.fov = 2 * Math.atan(Math.tan(Math.atan(SENSOR_W / (2 * forced.lens))) / a) / DEG;
+  const off = c.projectionOffset; off.set(0, 0); c.projectionOffset = off;
+  c.nearClip = 0.02; c.farClip = 2000;
+}
+/** Render a pose offscreen (1600 px on the long side) and return the canvas; the screen keeps its own view. */
+async function renderPose(pose) {
+  const a = parseFloat(pose.aspect), w = a >= 1 ? 1600 : Math.round(1600 * a), h = Math.round(w / a);
+  forced = pose;
+  viewer.app.renderNextFrame = true;
+  try { return await grab(w, h); } finally { forced = null; viewer.app.renderNextFrame = true; }
+}
+
 async function grab(w, h) {
   // the viewer renders one frame offscreen at this size (supersampled), with this frame's lens
   const r = await viewer.captureFrame({ width: w, height: h });

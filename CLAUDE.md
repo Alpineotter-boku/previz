@@ -16,7 +16,9 @@ Talk to the owner in Korean; keep UI text Korean.
 | vendor/st/convert-lod.js (from tools/convert-lod.src.js) | PLY → SuperSplat LOD + SOG, **in the browser** (Web Worker, WebGPU decimation). Only the converted files are uploaded |
 | viewer.html · viewer.js · viewer.css | the SuperSplat viewer (`@playcanvas/supersplat-viewer`, PlayCanvas) + our camera mode, cover save, sun button |
 | shots.js | saved camera angles ("컷"): shutter in camera mode, label + colour (editable), list on the right, camera markers with height, GPS → Naver map; the info bar is drawn at download |
-| plan.js | plan view (P): orthographic top-down camera cut at a height above the floor, north up (turnable), pan / zoom; compass bottom left |
+| plan.js | 평면 / 측면 / 쿼터 views (P): orthographic cameras cut at a distance, north up (turnable), pan / zoom; compass bottom left |
+| design.js | set design in the plan view: edit / add cameras (move, lock, boom, pan, tilt, aim handle), people (silhouette + blocking path), notes (text, arrow, ruler, area) |
+| map.html · map.js · map.css | field map for the crew (Leaflet + Esri imagery, read only): cameras with view wedges, people, notes; Google / Naver links, copy coordinates |
 | sun.js · geo.js | sun path overlay; GPS from original video/photo (read locally, never uploaded); NOAA sun position |
 | api.js · config.js | one API for both backends; config picks local (`''` on localhost) or the Worker |
 | server.py | local backend on http://localhost:8090 (`library/` folder, gitignored) |
@@ -27,7 +29,8 @@ Scene meta (meta.json): name, splats, lod_counts, light_size, view {eye, target}
 format 'lod', geo {lat, lon, north, north_set, date, time, source},
 shots [{id, n (label, e.g. "3" or "3A"), color, eye, target, lens, aspect, v (saved at, ms)}] (pictures = the frame only, shots/<id>.jpg;
 images of shots dropped from the list are deleted), ground {y, scale (m per scene unit, default 1 = scene units are metres), scale_set,
-anchor [x, z] (scene point at geo lat/lon; default origin)}. Shot GPS = geo + north + scale + anchor (flat-earth offset).
+anchor [x, z] (scene point at geo lat/lon; default origin)}. Shot GPS = geo + north + scale + anchor (geo.js sceneToGps).
+people [{id, name, color, h (m), at, path [[x,y,z]…]}], notes [{id, kind text|arrow|ruler|area, color, text, pts}]; shots may have locked.
 
 ## Run on a new computer
 
@@ -63,6 +66,10 @@ python server.py            # any Python 3, no packages; then http://localhost:8
   and shots.js flies to a shot by lending `viewer.annotations` a one-off annotation (shortcut, see the comment there).
 - Plan view overrides the camera pose / projection each frame after the viewer's update (like camera mode) and swallows
   pointer / wheel / move keys in capture on the viewer root; exit restores PROJECTION_PERSPECTIVE and the viewer re-applies its pose.
+- Shot pictures are rendered from the shot's own pose (viewer.js renderPose: a forced pose applied last in 'update', then
+  captureFrame), with people drawn in (design.drawPeople + shots.js projector). Edits save the local list without taking
+  the server's reply (a slow reply would undo newer edits).
+- Field map tiles: Esri World Imagery is free for non-commercial use only (shortcut comment in map.js) — swap before paid work.
 - Naver map: desktop https://map.naver.com/p/search/<lat>,<lon> (pin at the point); phones try nmap://place?lat&lng&name&appname first.
 - WASD puts the viewer in fly mode with pointer lock: clicks go to the canvas until Esc.
 - Never modify the owner's original PLY / video files; tests use hard links under `_test/` (gitignored).

@@ -158,3 +158,29 @@ export function sunTimes(day0, lat, lon) {
   }
   return { rise, set };
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Scene ↔ map. The scene's GPS location (geo.lat / lon) is at ground.anchor [x, z] (default the origin), north is the
+// heading geo.north (north = (sin θ, 0, −cos θ), east = (cos θ, 0, sin θ)), ground.scale is metres per scene unit.
+// Flat-earth offsets: fine over a film set (well under 0.1 % error within a few km).
+
+/** Latitude / longitude of a scene point, or null if the scene has no location. */
+export function sceneToGps(p, geo, ground) {
+  if (!geo || !Number.isFinite(geo.lat)) return null;
+  const a = (ground && ground.anchor) || [0, 0], s = (ground && ground.scale) || 1, th = (geo.north || 0) * Math.PI / 180;
+  const dx = (p[0] - a[0]) * s, dz = (p[2] - a[1]) * s;
+  const north = dx * Math.sin(th) - dz * Math.cos(th), east = dx * Math.cos(th) + dz * Math.sin(th);
+  const lat = geo.lat + north / 111320;
+  return { lat, lon: geo.lon + east / (111320 * Math.cos(lat * Math.PI / 180)) };
+}
+
+/** Compass bearing (deg from north, clockwise) of a scene direction. */
+export function sceneBearing(d, geo) {
+  const th = ((geo && geo.north) || 0) * Math.PI / 180;
+  const n = d[0] * Math.sin(th) - d[2] * Math.cos(th), e = d[0] * Math.cos(th) + d[2] * Math.sin(th);
+  return ((Math.atan2(e, n) * 180 / Math.PI) + 360) % 360;
+}
+
+/** Google Maps at a point: on phones this opens the Google Maps app when it is installed. */
+export const googleMapsUrl = (lat, lon) => `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lon.toFixed(6)}`;
+export const naverMapUrl = (lat, lon) => `https://map.naver.com/p/search/${lat.toFixed(6)},${lon.toFixed(6)}`;

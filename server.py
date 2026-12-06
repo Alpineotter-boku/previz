@@ -306,6 +306,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             for name in os.listdir(d) if os.path.isdir(d) else []:
                 if name not in keep:                               # the image of a shot that was deleted
                     os.remove(os.path.join(d, name))
+        if isinstance(req.get("people"), list):
+            changes["people"] = [p for p in map(clean_person, req["people"][:100]) if p]
+        if isinstance(req.get("notes"), list):
+            changes["notes"] = [n for n in map(clean_note, req["notes"][:300]) if n]
         return self._json(public(write_meta(sid, **changes)))
 
     def do_DELETE(self):
@@ -366,7 +370,46 @@ def clean_shot(s):
     out = {"id": s["id"], "n": n, "eye": eye, "target": target, "lens": lens, "aspect": aspect, "v": v}
     if re.fullmatch(r"#[0-9a-fA-F]{6}", color):
         out["color"] = color.lower()
+    if s.get("locked"):
+        out["locked"] = True
     return out
+
+
+def color_of(v):
+    return v.lower() if isinstance(v, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", v) else None
+
+
+def points(v, most=64):
+    if not isinstance(v, list) or not 1 <= len(v) <= most:
+        return None
+    pts = [vec3(p) for p in v]
+    return pts if all(pts) else None
+
+
+def clean_person(p):
+    """A person on set: name, colour, height (m), their blocking path (scene points) and which point they stand at."""
+    if not isinstance(p, dict) or not isinstance(p.get("id"), str) or not SHOT_ID.match(p["id"]):
+        return None
+    path = points(p.get("path"))
+    try:
+        h, at = float(p.get("h") or 1.7), int(p.get("at") or 0)
+    except (TypeError, ValueError):
+        return None
+    if not path or not 0.3 <= h <= 3:
+        return None
+    return {"id": p["id"], "name": str(p.get("name") or "")[:40], "color": color_of(p.get("color")) or "#ffffff",
+            "h": round(h, 2), "at": min(max(at, 0), len(path) - 1), "path": path}
+
+
+def clean_note(n):
+    """A plan-view note: text at a point, an arrow or a ruler (2 points), or an area (3+ points)."""
+    if not isinstance(n, dict) or not isinstance(n.get("id"), str) or not SHOT_ID.match(n["id"]):
+        return None
+    kind, pts = n.get("kind"), points(n.get("pts"))
+    need = {"text": 1, "arrow": 2, "ruler": 2, "area": 3}.get(kind)
+    if not need or not pts or len(pts) < need:
+        return None
+    return {"id": n["id"], "kind": kind, "color": color_of(n.get("color")) or "#ffffff", "text": str(n.get("text") or "")[:120], "pts": pts}
 
 
 def clean_ground(g):
