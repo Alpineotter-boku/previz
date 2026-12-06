@@ -15,7 +15,8 @@ Talk to the owner in Korean; keep UI text Korean.
 | index.html · library.js · style.css | library page: list, upload, rename, delete |
 | vendor/st/convert-lod.js (from tools/convert-lod.src.js) | PLY → SuperSplat LOD + SOG, **in the browser** (Web Worker, WebGPU decimation). Only the converted files are uploaded |
 | viewer.html · viewer.js · viewer.css | the SuperSplat viewer (`@playcanvas/supersplat-viewer`, PlayCanvas) + our camera mode, cover save, sun button |
-| shots.js | saved camera angles ("컷"): shutter in camera mode, numbered pictures with an info bar, list on the right, camera markers with height above the floor |
+| shots.js | saved camera angles ("컷"): shutter in camera mode, label + colour (editable), list on the right, camera markers with height, GPS → Naver map; the info bar is drawn at download |
+| plan.js | plan view (P): orthographic top-down camera cut at a height above the floor, north up (turnable), pan / zoom; compass bottom left |
 | sun.js · geo.js | sun path overlay; GPS from original video/photo (read locally, never uploaded); NOAA sun position |
 | api.js · config.js | one API for both backends; config picks local (`''` on localhost) or the Worker |
 | server.py | local backend on http://localhost:8090 (`library/` folder, gitignored) |
@@ -24,8 +25,9 @@ Talk to the owner in Korean; keep UI text Korean.
 
 Scene meta (meta.json): name, splats, lod_counts, light_size, view {eye, target} (start view), thumb,
 format 'lod', geo {lat, lon, north, north_set, date, time, source},
-shots [{id, n, eye, target, lens, aspect, v}] (pictures in shots/<id>.jpg; images of shots dropped from the list are deleted),
-ground {y, scale (m per scene unit), scale_set}: the floor is one click, the scale two clicks on a known length.
+shots [{id, n (label, e.g. "3" or "3A"), color, eye, target, lens, aspect, v (saved at, ms)}] (pictures = the frame only, shots/<id>.jpg;
+images of shots dropped from the list are deleted), ground {y, scale (m per scene unit, default 1 = scene units are metres), scale_set,
+anchor [x, z] (scene point at geo lat/lon; default origin)}. Shot GPS = geo + north + scale + anchor (flat-earth offset).
 
 ## Run on a new computer
 
@@ -59,6 +61,9 @@ python server.py            # any Python 3, no packages; then http://localhost:8
 - Node's `fs.openAsBlob` reports wrong sizes for files over 8 GB; in tests read with `fs.readSync` instead.
 - The viewer's handle (createViewer) has no picker or "fly to pose": the picker comes from the `picker:ready` event,
   and shots.js flies to a shot by lending `viewer.annotations` a one-off annotation (shortcut, see the comment there).
+- Plan view overrides the camera pose / projection each frame after the viewer's update (like camera mode) and swallows
+  pointer / wheel / move keys in capture on the viewer root; exit restores PROJECTION_PERSPECTIVE and the viewer re-applies its pose.
+- Naver map: desktop https://map.naver.com/p/search/<lat>,<lon> (pin at the point); phones try nmap://place?lat&lng&name&appname first.
 - WASD puts the viewer in fly mode with pointer lock: clicks go to the canvas until Esc.
 - Never modify the owner's original PLY / video files; tests use hard links under `_test/` (gitignored).
 

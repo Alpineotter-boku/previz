@@ -351,18 +351,22 @@ def vec3(v):
 
 
 def clean_shot(s):
-    """A saved camera angle: its number, where the camera is and looks (eye / target), lens mm, aspect, image version."""
+    """A saved camera angle: its label (number, or like 3A), colour, where the camera is and looks (eye / target),
+    lens mm, aspect, image version (= when it was saved, ms)."""
     if not isinstance(s, dict) or not isinstance(s.get("id"), str) or not SHOT_ID.match(s["id"]):
         return None
     eye, target = vec3(s.get("eye")), vec3(s.get("target"))
     try:
-        n, lens, v = int(s.get("n")), float(s.get("lens")), int(s.get("v") or 0)
+        lens, v = float(s.get("lens")), int(s.get("v") or 0)
     except (TypeError, ValueError):
         return None
-    aspect = str(s.get("aspect") or "")
-    if not eye or not target or not (1 <= n <= 9999) or not (1 <= lens <= 2000) or not re.fullmatch(r"[0-9.]{1,8}", aspect):
+    n, aspect, color = str(s.get("n") or ""), str(s.get("aspect") or ""), str(s.get("color") or "")
+    if not eye or not target or not re.fullmatch(r"[0-9A-Za-z-]{1,6}", n) or not (1 <= lens <= 2000) or not re.fullmatch(r"[0-9.]{1,8}", aspect):
         return None
-    return {"id": s["id"], "n": n, "eye": eye, "target": target, "lens": lens, "aspect": aspect, "v": v}
+    out = {"id": s["id"], "n": n, "eye": eye, "target": target, "lens": lens, "aspect": aspect, "v": v}
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        out["color"] = color.lower()
+    return out
 
 
 def clean_ground(g):
@@ -373,7 +377,14 @@ def clean_ground(g):
         return None
     if not (abs(y) < 1e7 and 1e-6 < scale < 1e6):
         return None
-    return {"y": round(y, 4), "scale": scale, "scale_set": bool(g.get("scale_set"))}
+    out = {"y": round(y, 4), "scale": scale, "scale_set": bool(g.get("scale_set"))}
+    a = g.get("anchor")                                        # the scene point at the GPS location (x, z)
+    if isinstance(a, list) and len(a) == 2:
+        try:
+            out["anchor"] = [round(float(a[0]), 4), round(float(a[1]), 4)]
+        except (TypeError, ValueError):
+            pass
+    return out
 
 
 INFO_KEYS = {"splats_source", "splats", "sh_degree", "up", "view", "light_size", "convert_secs", "source_size",

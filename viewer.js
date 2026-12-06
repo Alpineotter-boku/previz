@@ -9,10 +9,11 @@ import { defaultSettings } from './vendor/pc/settings.js';
 import * as api from './api.js';
 import { createSun } from './sun.js';
 import { createShots } from './shots.js';
+import { createPlan } from './plan.js';
 
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
-let meta = null, viewer = null, camEntity = null, canWrite = false, sun = null, shots = null;
+let meta = null, viewer = null, camEntity = null, canWrite = false, sun = null, shots = null, plan = null;
 
 // ================================================================= small helpers
 const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n || 0));
@@ -56,6 +57,7 @@ async function openScene() {
     if (!loaded) return;
     camEntity = viewer.app.root.findByName('camera');
     // runs after the viewer has placed the camera each frame: camera mode sets the lens and the frame's offset
+    if (plan) viewer.app.on('update', plan.apply);                  // plan view: its own camera, and the compass
     viewer.app.on('update', applyLens);
     if (sun) viewer.app.on('update', sun.draw);                    // after the lens: draws with this frame's camera
     if (shots) viewer.app.on('update', shots.draw);
@@ -88,10 +90,15 @@ function mountOverlays() {
   window.__sun = sun;
   shots = createShots({
     root, ui, bar: group, meta, id, api, toast,
-    getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite,
+    getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite, getGeo: () => sun.geo,
     cam: { state: camState, enter: enterCam, layout: layoutCam, frameRect: () => frameRect, grabCanvas: grab, currentView, flash },
   });
   window.__shots = shots;
+  plan = createPlan({
+    root, ui, bar: group, id, toast, getViewer: () => viewer, getCam: () => camEntity, getGeo: () => sun.geo, getGround: () => shots.ground,
+    onEnter: () => { exitCam(); if (sun.on) sun.toggle(false); },
+  });
+  window.__plan = plan;
 }
 
 // ================================================================= camera mode (viewfinder)
@@ -167,6 +174,7 @@ function applyLens() {
 
 function enterCam() {
   if (!camEntity) return;
+  plan?.exit();
   camState.on = true;
   $('cam').hidden = false;
   $('camBtn')?.classList.add('pv-on');

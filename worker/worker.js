@@ -235,17 +235,22 @@ const vec3 = (v) => (Array.isArray(v) && v.length === 3 && v.every((x) => Number
 /** A saved camera angle: its number, where the camera is and looks (eye / target), lens mm, aspect, image version */
 function cleanShot(s) {
   if (!s || typeof s.id !== 'string' || !SHOT_ID.test(s.id)) return null;
-  const eye = vec3(s.eye), target = vec3(s.target), n = Math.trunc(+s.n), lens = +s.lens, v = Math.trunc(+s.v || 0);
-  const aspect = String(s.aspect || '');
-  if (!eye || !target || !(n >= 1 && n <= 9999) || !(lens >= 1 && lens <= 2000) || !/^[0-9.]{1,8}$/.test(aspect)) return null;
-  return { id: s.id, n, eye, target, lens, aspect, v };
+  const eye = vec3(s.eye), target = vec3(s.target), lens = +s.lens, v = Math.trunc(+s.v || 0);
+  const n = String(s.n ?? ''), aspect = String(s.aspect || ''), color = String(s.color || '');
+  if (!eye || !target || !/^[0-9A-Za-z-]{1,6}$/.test(n) || !(lens >= 1 && lens <= 2000) || !/^[0-9.]{1,8}$/.test(aspect)) return null;
+  const out = { id: s.id, n, eye, target, lens, aspect, v };
+  if (/^#[0-9a-fA-F]{6}$/.test(color)) out.color = color.toLowerCase();
+  return out;
 }
 
 /** Height reference for camera heights: the floor's y in the scene, and metres per scene unit */
 function cleanGround(g) {
   const y = +g.y, scale = +(g.scale || 1);
   if (!Number.isFinite(y) || Math.abs(y) >= 1e7 || !(scale > 1e-6 && scale < 1e6)) return null;
-  return { y: Math.round(y * 1e4) / 1e4, scale, scale_set: !!g.scale_set };
+  const out = { y: Math.round(y * 1e4) / 1e4, scale, scale_set: !!g.scale_set };
+  const a = g.anchor;                                            // the scene point at the GPS location (x, z)
+  if (Array.isArray(a) && a.length === 2 && a.every((x) => Number.isFinite(+x))) out.anchor = a.map((x) => Math.round(+x * 1e4) / 1e4);
+  return out;
 }
 
 export default {

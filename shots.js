@@ -1,23 +1,31 @@
 // Saved camera angles ("컷"), like a director's viewfinder app (Artemis, Cadrage): in camera mode the shutter saves
-// the frame as a numbered picture with an info bar (lens, aspect, camera height). The list on the right shows them;
-// a click flies the camera back there with that lens and aspect. In the scene each shot is a camera marker: its
-// number, which way it looks (the frame's corners), and a dashed line down to the floor with its height.
-// Heights need the floor (one click on it); metres need the scale (two clicks on a known length).
-// Stored with the scene: meta.shots [{ id, n, eye, target, lens, aspect, v }], meta.ground { y, scale, scale_set },
-// pictures as shots/<id>.jpg.
+// the frame with a label (1, 2, 3 … or 3A) and a colour. The list on the right shows them; a click flies the camera
+// back there with that lens and aspect. In the scene each shot is a camera marker in its colour: its label, which way
+// it looks (the frame's corners), and a dashed line down to the floor with its height.
+// Heights need the floor (one click). Scene units are taken as metres; "거리 맞추기" corrects that with a known length.
+// A shot's GPS position comes from the scene's location and north (sun path) plus the GPS anchor (default: origin).
+// Stored with the scene: meta.shots [{ id, n, color, eye, target, lens, aspect, v }], meta.ground { y, scale,
+// scale_set, anchor }, pictures (the frame only) as shots/<id>.jpg; the info bar is drawn when a picture is downloaded,
+// so it always shows the current label, colour and height.
 
 const SENSOR_W = 24.89;                       // Super 35, as camera mode
+const RAD = Math.PI / 180;
 const ASPECT_NAME = { '2.39': '2.39 : 1', '2.00': '2 : 1', '1.85': '1.85 : 1', '1.78': '16 : 9', '1.33': '4 : 3', '1.00': '1 : 1', '0.5625': '9 : 16' };
+const COLORS = ['#ff5a5f', '#ffb020', '#3ecf8e', '#3fa7ff', '#a77bff', '#ff7ac6', '#2dd4cf', '#c6e04a'];
 const ICON = '<svg viewBox="0 0 20 20"><rect x="2.5" y="3" width="9" height="6"/><rect x="2.5" y="11" width="9" height="6"/><path d="M14 6h4M14 14h4"/></svg>';
 const pad2 = (n) => String(n).padStart(2, '0');
 const uid = () => (Math.random().toString(36).slice(2) + '00000000').slice(0, 8);
-const hfovDeg = (mm) => 2 * Math.atan(SENSOR_W / (2 * mm)) * 180 / Math.PI;
+const hfovDeg = (mm) => 2 * Math.atan(SENSOR_W / (2 * mm)) / RAD;
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const label = (s) => (/^\d$/.test(s.n) ? pad2(s.n) : String(s.n));
+const colorOf = (s) => s.color || COLORS[((parseInt(s.n, 10) || 1) - 1) % COLORS.length];
+const ink = (hex) => { const v = parseInt(hex.slice(1), 16); return ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 > 150 ? '#111' : '#fff'; };
+const ymdhm = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 
-export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, canWrite, cam }) {
+export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, getGeo, canWrite, cam }) {
   let shots = Array.isArray(meta.shots) ? meta.shots.slice() : [];
   let ground = meta.ground || null;
-  let open = false, active = null, busy = false, picking = null, firstPoint = null, lastKey = '';
+  let open = false, active = null, editing = null, busy = false, picking = null, firstPoint = null, lastKey = '';
 
   // ---------------------------------------------------------------- DOM
   const canvas = document.createElement('canvas');
@@ -31,10 +39,11 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     <p id="shotsEmpty" class="shots-empty">카메라 모드(C)에서 셔터를 누르면<br>지금 앵글이 번호와 함께 저장됩니다.</p>
     <div class="shots-ground">
       <p id="groundInfo"></p>
-      <div class="shots-row" id="groundBtns"><button id="floorBtn" class="sun-chip">바닥 찍기</button><button id="scaleBtn" class="sun-chip">거리 맞추기</button></div>
+      <div class="shots-row" id="groundBtns"><button id="floorBtn" class="sun-chip">바닥 찍기</button><button id="scaleBtn" class="sun-chip">거리 맞추기</button><button id="anchorBtn" class="sun-chip" title="GPS 위치(촬영을 시작한 곳 등)에 해당하는 지점을 찍습니다">GPS 기준점</button></div>
     </div>`;
   root.appendChild(panel);
   const q = (s) => panel.querySelector(s);
+  for (const t of ['keydown', 'keyup']) panel.addEventListener(t, (e) => { if (e.target.tagName === 'INPUT') e.stopPropagation(); });
   const shutter = document.createElement('button');
   shutter.className = 'shutter'; shutter.title = '이 앵글 저장 (Enter)'; shutter.setAttribute('aria-label', '이 앵글 저장');
   document.getElementById('cam').appendChild(shutter);
@@ -47,12 +56,25 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   shutter.addEventListener('click', () => snap());
   q('#floorBtn').addEventListener('click', () => startPick('floor'));
   q('#scaleBtn').addEventListener('click', () => startPick('scale'));
+  q('#anchorBtn').addEventListener('click', () => startPick('anchor'));
   q('#shotsList').addEventListener('click', (e) => {
     const li = e.target.closest('li'); if (!li) return;
     const s = shots.find((x) => x.id === li.dataset.id); if (!s) return;
-    if (e.target.closest('.shot-del')) remove(s);
+    const sw = e.target.closest('[data-color]');
+    if (sw) edit(s, { color: sw.dataset.color });
+    else if (e.target.closest('.shot-edit-box')) return;
+    else if (e.target.closest('.shot-del')) remove(s);
     else if (e.target.closest('.shot-dl')) download(s);
+    else if (e.target.closest('.shot-map')) openMap(s);
+    else if (e.target.closest('.shot-pen')) { editing = editing === s.id ? null : s.id; renderList(); }
     else go(s);
+  });
+  q('#shotsList').addEventListener('change', (e) => {
+    const s = shots.find((x) => x.id === e.target.closest('li')?.dataset.id); if (!s) return;
+    if (e.target.name === 'n') {
+      const n = e.target.value.trim();
+      if (/^[0-9A-Za-z-]{1,6}$/.test(n)) edit(s, { n }); else { toast('번호는 영문·숫자 6자까지 (예: 3, 3A)'); e.target.value = s.n; }
+    } else if (e.target.name === 'color') edit(s, { color: e.target.value });
   });
 
   function setOpen(v) {
@@ -65,31 +87,43 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   }
   function redraw() { lastKey = ''; const v = getViewer(); if (v) v.app.renderNextFrame = true; }
 
-  // ---------------------------------------------------------------- heights
-  function height(eye) {
-    if (!ground) return null;
-    const h = (eye[1] - ground.y) * (ground.scale || 1);
-    return ground.scale_set ? `${h.toFixed(2)} m` : `${h.toFixed(2)} 단위`;
+  // ---------------------------------------------------------------- height and GPS
+  const scale = () => (ground && ground.scale) || 1;                     // metres per scene unit
+  function height(eye) { return ground ? `${((eye[1] - ground.y) * scale()).toFixed(2)} m` : null; }
+  /** Latitude / longitude of a scene point: the scene's GPS location is at the anchor, north per the sun path. */
+  function gpsOf(p) {
+    const g = getGeo();
+    if (!g || !Number.isFinite(g.lat)) return null;
+    const a = (ground && ground.anchor) || [0, 0], th = (g.north || 0) * RAD;
+    const dx = (p[0] - a[0]) * scale(), dz = (p[2] - a[1]) * scale();
+    const north = dx * Math.sin(th) - dz * Math.cos(th), east = dx * Math.cos(th) + dz * Math.sin(th);
+    const lat = g.lat + north / 111320;
+    return { lat, lon: g.lon + east / (111320 * Math.cos(lat * RAD)) };
   }
 
   // ---------------------------------------------------------------- list
   function renderList() {
-    const w = canWrite();
+    const w = canWrite(), hasGeo = !!gpsOf([0, 0, 0]);
     q('#shotsCount').textContent = shots.length ? `${shots.length}개` : '';
     q('#shotsEmpty').hidden = shots.length > 0;
     q('#shotsList').innerHTML = shots.map((s) => {
-      const h = height(s.eye);
-      return `<li data-id="${s.id}" class="${s.id === active ? 'on' : ''}">
-        <button class="shot-img" title="컷 ${s.n}으로 이동"><img src="${esc(api.shotUrl(id, s))}" alt="컷 ${s.n}" loading="lazy"><b>${s.n}</b></button>
-        <div class="shot-meta"><span>${s.lens}mm · ${ASPECT_NAME[s.aspect] || s.aspect}</span><span>${h ? `높이 ${h}` : ''}</span>
-          <button class="shot-dl" title="이미지 받기" aria-label="이미지 받기">↓</button>${w ? '<button class="shot-del" title="지우기" aria-label="지우기">✕</button>' : ''}</div>
+      const h = height(s.eye), c = colorOf(s);
+      return `<li data-id="${s.id}" class="${s.id === active ? 'on' : ''}" style="--c:${c};--ink:${ink(c)}">
+        <button class="shot-img" title="컷 ${esc(s.n)}로 이동"><img src="${esc(api.shotUrl(id, s))}" alt="컷 ${esc(s.n)}" loading="lazy"><b>${esc(label(s))}</b></button>
+        <div class="shot-meta"><span>${s.lens}mm · ${ASPECT_NAME[s.aspect] || s.aspect}${h ? ` · ${h}` : ''}</span>
+          ${hasGeo ? '<button class="shot-map" title="네이버 지도에서 카메라 위치 열기" aria-label="지도">지도</button>' : ''}
+          <button class="shot-dl" title="이미지 받기" aria-label="이미지 받기">↓</button>
+          ${w ? '<button class="shot-pen" title="번호·색 바꾸기" aria-label="번호·색 바꾸기">✎</button><button class="shot-del" title="지우기" aria-label="지우기">✕</button>' : ''}</div>
+        ${editing === s.id && w ? `<div class="shot-edit-box"><label>번호 <input name="n" value="${esc(s.n)}" maxlength="6"></label>
+          <span class="swatches">${COLORS.map((k) => `<button data-color="${k}" style="background:${k}" aria-label="색 ${k}" aria-pressed="${k === c}"></button>`).join('')}
+          <input type="color" name="color" value="${c}" title="다른 색"></span></div>` : ''}
       </li>`;
     }).join('');
     q('#groundInfo').innerHTML = !ground ? '높이 기준: <b>바닥 미지정</b> — 바닥을 한 번 찍으면 카메라 높이가 표시됩니다.'
-      : ground.scale_set ? `높이 기준: 바닥 지정됨 · 1단위 = ${(+ground.scale).toPrecision(3)} m`
-      : '높이 기준: 바닥 지정됨 · <b>축척 미보정</b> — 길이를 아는 두 점(문 높이 등)을 찍으면 m로 표시됩니다.';
+      : `높이 기준: 바닥 지정됨 · ${ground.scale_set ? `축척 맞춤 (장면 1 = ${(+ground.scale).toPrecision(3)} m)` : '장면 단위 = m (실제와 다르면 거리 맞추기)'}`
+        + (ground.anchor ? ' · GPS 기준점 지정됨' : '');
     q('#groundBtns').hidden = !w;
-    q('#scaleBtn').disabled = !ground;
+    q('#scaleBtn').disabled = q('#anchorBtn').disabled = !ground;
   }
 
   async function saveList(list) {
@@ -97,6 +131,10 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     shots = Array.isArray(m.shots) ? m.shots : list;
     meta.shots = shots;
     renderList(); redraw();
+  }
+  async function edit(s, changes) {
+    try { await saveList(shots.map((x) => (x.id === s.id ? { ...x, color: colorOf(x), ...changes } : x))); }
+    catch (e) { toast(`바꾸지 못했습니다: ${e.message}`); }
   }
 
   // ---------------------------------------------------------------- save a shot
@@ -107,8 +145,9 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     shutter.classList.add('busy');
     cam.flash();
     try {
-      const s = { id: uid(), n: shots.reduce((m, x) => Math.max(m, x.n), 0) + 1, ...cam.currentView(), lens: cam.state.lens, aspect: cam.state.aspect, v: Date.now() };
-      await api.putShot(id, s.id, await picture(s));
+      const next = shots.reduce((m, x) => Math.max(m, parseInt(x.n, 10) || 0), 0) + 1;
+      const s = { id: uid(), n: String(next), color: COLORS[(next - 1) % COLORS.length], ...cam.currentView(), lens: cam.state.lens, aspect: cam.state.aspect, v: Date.now() };
+      await api.putShot(id, s.id, await frame());
       await saveList([...shots, s]);
       active = s.id; renderList();
       if (!open) setOpen(true);
@@ -120,34 +159,46 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     }
   }
 
-  /** The frame as the viewfinder shows it, with an info bar under it (number, lens, aspect, height, scene, time). */
-  async function picture(s) {
+  /** The frame as the viewfinder shows it, 1600 px on its long side. */
+  async function frame() {
     const r = cam.frameRect();
     const k = Math.min(1600 / Math.max(r.w, r.h), 4096 / r.W, 4096 / r.H);
     const full = await cam.grabCanvas(Math.round(r.W * k), Math.round(r.H * k));
-    const cw = Math.round(r.w * k), ch = Math.round(r.h * k), u = cw / 1600, barH = Math.round(92 * u);
-    const c = document.createElement('canvas'); c.width = cw; c.height = ch + barH;
-    const g = c.getContext('2d');
-    g.drawImage(full, Math.round(r.x * k), Math.round(r.y * k), cw, ch, 0, 0, cw, ch);
-    g.fillStyle = '#0b0b0b'; g.fillRect(0, ch, cw, barH);
-    const font = (px, w) => `${w} ${Math.round(px * u)}px Pretendard, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif`;
-    const mid = ch + barH / 2;
-    g.textBaseline = 'middle'; g.textAlign = 'left';
-    let x = 30 * u;
-    const put = (text, f, color, gap) => { g.font = f; g.fillStyle = color; g.fillText(text, x, mid); x += g.measureText(text).width + gap * u; };
-    put(`#${pad2(s.n)}`, font(46, 800), '#fff', 26);
-    put(`${s.lens}mm`, font(32, 700), '#fff', 18);
-    put(`${ASPECT_NAME[s.aspect] || s.aspect}  ·  Super 35  ·  수평 ${hfovDeg(s.lens).toFixed(0)}°`, font(21, 500), 'rgba(255,255,255,.62)', 0);
-    const h = height(s.eye), d = new Date();
-    g.textAlign = 'right';
-    g.font = font(23, 650); g.fillStyle = '#fff';
-    g.fillText(`카메라 높이 ${h || '—'}`, cw - 30 * u, mid - 13 * u);
-    g.font = font(17, 500); g.fillStyle = 'rgba(255,255,255,.5)';
-    g.fillText(`${meta.name}  ·  ${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`, cw - 30 * u, mid + 15 * u);
+    const c = document.createElement('canvas'); c.width = Math.round(r.w * k); c.height = Math.round(r.h * k);
+    c.getContext('2d').drawImage(full, Math.round(r.x * k), Math.round(r.y * k), c.width, c.height, 0, 0, c.width, c.height);
     return new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
   }
 
-  // ---------------------------------------------------------------- go to / delete / download
+  /** The saved frame with an info bar under it: label in its colour, lens, aspect, height, GPS, scene, time. */
+  async function withBar(s) {
+    const img = await createImageBitmap(await (await fetch(api.shotUrl(id, s))).blob());
+    const cw = img.width, ch = img.height, u = cw / 1600;
+    const barH = Math.round(92 * u);
+    const c = document.createElement('canvas'); c.width = cw; c.height = ch + barH;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0);
+    g.fillStyle = '#0b0b0b'; g.fillRect(0, ch, cw, barH);
+    const font = (px, w) => `${w} ${Math.round(px * u)}px Pretendard, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif`;
+    const mid = ch + barH / 2, col = colorOf(s);
+    g.textBaseline = 'middle'; g.textAlign = 'left';
+    g.font = font(44, 800);
+    const t = `#${label(s)}`, tw = g.measureText(t).width;
+    g.fillStyle = col; g.beginPath(); g.roundRect(24 * u, mid - 30 * u, tw + 24 * u, 60 * u, 8 * u); g.fill();
+    g.fillStyle = ink(col); g.fillText(t, 36 * u, mid + 1 * u);
+    let x = 24 * u + tw + 24 * u + 26 * u;
+    const put = (text, f, color, gap) => { g.font = f; g.fillStyle = color; g.fillText(text, x, mid); x += g.measureText(text).width + gap * u; };
+    put(`${s.lens}mm`, font(32, 700), '#fff', 18);
+    put(`${ASPECT_NAME[s.aspect] || s.aspect}  ·  Super 35  ·  수평 ${hfovDeg(s.lens).toFixed(0)}°`, font(21, 500), 'rgba(255,255,255,.62)', 0);
+    const h = height(s.eye), gps = gpsOf(s.eye);
+    g.textAlign = 'right';
+    g.font = font(23, 650); g.fillStyle = '#fff';
+    g.fillText(`카메라 높이 ${h || '—'}${gps ? `   ${gps.lat.toFixed(6)}, ${gps.lon.toFixed(6)}` : ''}`, cw - 30 * u, mid - 13 * u);
+    g.font = font(17, 500); g.fillStyle = 'rgba(255,255,255,.5)';
+    g.fillText(`${meta.name}  ·  ${ymdhm(s.v)}`, cw - 30 * u, mid + 15 * u);
+    return new Promise((res) => c.toBlob(res, 'image/jpeg', 0.92));
+  }
+
+  // ---------------------------------------------------------------- go to / delete / download / map
   function go(s) {
     const v = getViewer(); if (!v?.annotations) return;
     active = s.id;
@@ -166,18 +217,30 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   }
   async function download(s) {
     try {
-      const blob = await (await fetch(api.shotUrl(id, s))).blob();
+      const blob = await withBar(s);
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = `${meta.name}_컷${pad2(s.n)}.jpg`;
+      a.href = URL.createObjectURL(blob); a.download = `${meta.name}_컷${label(s)}.jpg`;
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     } catch (e) { toast(`받지 못했습니다: ${e.message}`); }
   }
+  function openMap(s) {
+    const p = gpsOf(s.eye);
+    if (!p) { toast('해 동선 → 위치·북쪽 맞추기에서 장면 위치를 먼저 정해 주세요'); return; }
+    const lat = p.lat.toFixed(6), lon = p.lon.toFixed(6), name = encodeURIComponent(`${meta.name} 컷 ${s.n}`);
+    const web = `https://map.naver.com/p/search/${lat},${lon}`;
+    if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) { window.open(web, '_blank', 'noopener'); return; }
+    // the Naver Map app (URL scheme); if it is not installed the page stays visible and the web map opens instead
+    const t = setTimeout(() => { if (!document.hidden) location.href = web; }, 1500);
+    document.addEventListener('visibilitychange', () => clearTimeout(t), { once: true });
+    location.href = `nmap://place?lat=${lat}&lng=${lon}&name=${name}&appname=${encodeURIComponent(location.hostname || 'previz')}`;
+  }
 
-  // ---------------------------------------------------------------- floor and scale: clicks on the scene
+  // ---------------------------------------------------------------- floor, scale, GPS anchor: clicks on the scene
+  const PICK_HINT = { floor: '바닥을 클릭하세요', scale: '길이를 아는 두 점 중 첫 점을 클릭하세요', anchor: 'GPS 위치(촬영 시작 지점 등)를 클릭하세요' };
   function startPick(kind) {
     picking = kind; firstPoint = null;
     root.classList.add('pv-picking');
-    toast(kind === 'floor' ? '바닥을 클릭하세요 (Esc: 취소)' : '길이를 아는 두 점 중 첫 점을 클릭하세요 (Esc: 취소)');
+    toast(`${PICK_HINT[kind]} (Esc: 취소)`);
   }
   function stopPick() { picking = null; firstPoint = null; root.classList.remove('pv-picking'); }
   let down = null;
@@ -197,19 +260,17 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     const hit = await getViewer()?.picker?.pickSurface((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
     if (!hit) { toast('표면을 찾지 못했습니다. 조금 다른 곳을 클릭해 보세요'); return; }
     const p = [hit.position.x, hit.position.y, hit.position.z];
-    if (picking === 'floor') {
-      stopPick();
-      return saveGround({ scale: 1, scale_set: false, ...(ground || {}), y: p[1] });
-    }
+    if (picking === 'floor') { stopPick(); return saveGround({ scale: 1, scale_set: false, ...(ground || {}), y: p[1] }); }
+    if (picking === 'anchor') { stopPick(); return saveGround({ ...ground, anchor: [p[0], p[2]] }); }
     if (!firstPoint) { firstPoint = p; toast('이제 두 번째 점을 클릭하세요'); return; }
     const units = Math.hypot(p[0] - firstPoint[0], p[1] - firstPoint[1], p[2] - firstPoint[2]);
     stopPick();
-    const m = parseFloat(String(prompt('찍은 두 점 사이의 실제 거리 (m)', '1') || '').replace(',', '.'));
+    const m = parseFloat(String(prompt('찍은 두 점 사이의 실제 거리 (m)', (units * scale()).toFixed(2)) || '').replace(',', '.'));
     if (!(m > 0) || !(units > 1e-6)) return;
     saveGround({ ...ground, scale: m / units, scale_set: true });
   }
   async function saveGround(g) {
-    try { const m = await api.update(id, { ground: g }); ground = m.ground || g; meta.ground = ground; toast('높이 기준을 저장했습니다'); }
+    try { const m = await api.update(id, { ground: g }); ground = m.ground || g; meta.ground = ground; toast('저장했습니다'); }
     catch (e) { toast(`저장하지 못했습니다: ${e.message}`); }
     renderList(); redraw();
   }
@@ -220,7 +281,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     if (!c) return;
     const rect = canvas.getBoundingClientRect(), W = rect.width, H = rect.height, dpr = Math.min(2, window.devicePixelRatio || 1);
     const m = c.getWorldTransform().data, cc = c.camera;
-    const key = [open, W, H, cc.fov, cc.projectionOffset?.x, cc.projectionOffset?.y, shots.length, active, ground?.y, ground?.scale, ...Array.from(m, (x) => x.toFixed(4))].join(',');
+    const key = [open, W, H, cc.fov, cc.orthoHeight, cc.projection, cc.projectionOffset?.x, cc.projectionOffset?.y, JSON.stringify(shots), active, ground?.y, ground?.scale, ...Array.from(m, (x) => x.toFixed(4))].join(',');
     if (key === lastKey) return;
     lastKey = key;
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
@@ -237,39 +298,51 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     const seg = (a, b) => { if (a && b) { g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); } };
     const text = (t, x, y, f, color) => { g.font = f; g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.6)'; g.strokeText(t, x, y); g.fillStyle = color; g.fillText(t, x, y); };
     const font = (px, w = 700) => `${w} ${px}px Pretendard, -apple-system, "Segoe UI", sans-serif`;
-    const depth = 0.6 / ((ground && ground.scale_set && ground.scale) || 1);   // frame drawn 0.6 m in front of the lens
+    const depth = 0.6 / scale();                                          // frame drawn 0.6 m in front of the lens
     for (const s of shots) {
       const e = s.eye;
       if (Math.hypot(e[0] - pos.x, e[1] - pos.y, e[2] - pos.z) < 0.03) continue;   // we are looking through it
       const f = norm(sub(s.target, e)), rt = norm(cross(f, [0, 1, 0])), up = cross(rt, f);
-      const tx = Math.tan(hfovDeg(s.lens) * Math.PI / 360), ty = tx / parseFloat(s.aspect);
+      const tx = Math.tan(hfovDeg(s.lens) * RAD / 2), ty = tx / parseFloat(s.aspect);
       const corner = (sx, sy) => proj(e.map((v, i) => v + depth * (f[i] + sx * tx * rt[i] + sy * ty * up[i])));
       const pe = proj(e), cs = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)];
-      const on = s.id === active, color = on ? '#ffcf4a' : '#fff';
+      const on = s.id === active, col = colorOf(s);
       // height: dashed line down to the floor
       if (ground) {
         const foot = proj([e[0], ground.y, e[2]]);
         if (pe && foot) {
-          g.strokeStyle = on ? 'rgba(255,207,74,.8)' : 'rgba(255,255,255,.6)'; g.lineWidth = 1.2; g.setLineDash([4, 4]);
+          g.strokeStyle = col; g.globalAlpha = 0.8; g.lineWidth = 1.2; g.setLineDash([4, 4]);
           g.beginPath(); seg(pe, foot); g.stroke(); g.setLineDash([]);
-          g.beginPath(); g.ellipse(foot[0], foot[1], 7, 3, 0, 0, 7); g.stroke();
+          g.beginPath(); g.ellipse(foot[0], foot[1], 7, 3, 0, 0, 7); g.stroke(); g.globalAlpha = 1;
           g.textAlign = 'left'; g.textBaseline = 'middle';
-          text(height(e), (pe[0] + foot[0]) / 2 + 7, (pe[1] + foot[1]) / 2, font(11.5, 600), color);
+          const fl = Math.hypot(foot[0] - pe[0], foot[1] - pe[1]) > 30;   // seen from above the line is short: label beside the camera
+          text(height(e), fl ? (pe[0] + foot[0]) / 2 + 7 : pe[0] + 18, fl ? (pe[1] + foot[1]) / 2 : pe[1] + 14, font(11.5, 600), '#fff');
         }
       }
-      // which way it looks: lines to the frame's corners, the frame, a tick on its top edge
-      g.strokeStyle = color; g.lineWidth = on ? 1.8 : 1.2;
-      g.beginPath();
-      for (const k of cs) seg(pe, k);
-      for (let i = 0; i < 4; i++) seg(cs[i], cs[(i + 1) % 4]);
-      g.stroke();
-      if (cs[0] && cs[1]) { const mx = (cs[0][0] + cs[1][0]) / 2, my = (cs[0][1] + cs[1][1]) / 2; g.fillStyle = color; g.beginPath(); g.arc(mx, my, 2.5, 0, 7); g.fill(); }
-      // the camera itself: a body with its number
+      const ahead = proj([e[0] + f[0], e[1], e[2] + f[2]]);
+      if (fw.y < -0.9 && pe && ahead) {
+        // seen from above (plan view): the horizontal field of view as a wedge on the floor
+        const a = Math.atan2(ahead[1] - pe[1], ahead[0] - pe[0]), hh = hfovDeg(s.lens) * RAD / 2;
+        g.fillStyle = col; g.globalAlpha = on ? 0.42 : 0.28;
+        g.beginPath(); g.moveTo(pe[0], pe[1]); g.arc(pe[0], pe[1], 70, a - hh, a + hh); g.closePath(); g.fill();
+        g.globalAlpha = 1; g.strokeStyle = col; g.lineWidth = on ? 2 : 1.3; g.stroke();
+      } else {
+        // which way it looks: lines to the frame's corners, the frame, a dot on its top edge
+        g.strokeStyle = col; g.lineWidth = on ? 2.2 : 1.4;
+        g.beginPath();
+        for (const k of cs) seg(pe, k);
+        for (let i = 0; i < 4; i++) seg(cs[i], cs[(i + 1) % 4]);
+        g.stroke();
+        if (cs[0] && cs[1]) { g.fillStyle = col; g.beginPath(); g.arc((cs[0][0] + cs[1][0]) / 2, (cs[0][1] + cs[1][1]) / 2, 2.5, 0, 7); g.fill(); }
+      }
+      // the camera itself: a body in its colour with its label
       if (pe) {
-        g.fillStyle = on ? '#ffcf4a' : 'rgba(20,20,20,.88)'; g.strokeStyle = color; g.lineWidth = 1.5;
-        g.beginPath(); g.roundRect(pe[0] - 13, pe[1] - 10, 26, 20, 4); g.fill(); g.stroke();
+        g.font = font(12.5, 800);
+        const bw = Math.max(26, g.measureText(s.n).width + 12);
+        g.fillStyle = col; g.strokeStyle = on ? '#fff' : 'rgba(0,0,0,.55)'; g.lineWidth = on ? 2.5 : 1.2;
+        g.beginPath(); g.roundRect(pe[0] - bw / 2, pe[1] - 10, bw, 20, 4); g.fill(); g.stroke();
         g.textAlign = 'center'; g.textBaseline = 'middle';
-        g.font = font(12.5, 800); g.fillStyle = on ? '#111' : '#fff'; g.fillText(String(s.n), pe[0], pe[1] + 0.5);
+        g.fillStyle = ink(col); g.fillText(String(s.n), pe[0], pe[1] + 0.5);
       }
     }
   }
@@ -280,5 +353,8 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   window.addEventListener('resize', redraw);
   renderList();
   if (shots.length) setOpen(true);
-  return { draw, snap, setOpen, refresh: renderList, get open() { return open; }, get picking() { return !!picking; } };
+  return {
+    draw, snap, setOpen, refresh: () => { renderList(); redraw(); },
+    get open() { return open; }, get picking() { return !!picking; }, get ground() { return ground; },
+  };
 }
