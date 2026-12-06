@@ -258,7 +258,7 @@ function cleanPerson(p) {
   if (!p || typeof p.id !== 'string' || !SHOT_ID.test(p.id)) return null;
   const path = points(p.path), h = +(p.h || 1.7), at = Math.trunc(+p.at || 0);
   if (!path || !(h >= 0.3 && h <= 3)) return null;
-  return { id: p.id, name: String(p.name || '').slice(0, 40), color: colorOf(p.color) || '#ffffff', h: Math.round(h * 100) / 100,
+  return { id: p.id, name: String(p.name || '').slice(0, 40), color: colorOf(p.color) || '#ffffff', h: Math.round(h * 100) / 100, sex: p.sex === 'f' ? 'f' : 'm',
     at: Math.min(Math.max(at, 0), path.length - 1), path };
 }
 

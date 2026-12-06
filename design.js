@@ -16,13 +16,16 @@ const COLORS = ['#ff5a5f', '#ffb020', '#3ecf8e', '#3fa7ff', '#a77bff', '#ff7ac6'
 const NOTE_COLORS = ['#ffffff', '#ffd54a', '#ff5a5f', '#3ecf8e', '#3fa7ff', '#a77bff'];
 const TOOLS = [['select', '선택'], ['camera', '카메라+'], ['person', '인물+'], ['text', '메모'], ['arrow', '화살표'], ['ruler', '자'], ['area', '영역']];
 const RAD = Math.PI / 180;
+// silhouettes, 1 = their height, feet at 0: the right half from the neck down to between the legs
+const MALE = [[0.045, -0.84], [0.13, -0.8], [0.15, -0.5], [0.11, -0.5], [0.1, -0.7], [0.09, -0.46], [0.075, 0], [0.02, 0], [0.005, -0.42]];
+const FEMALE = [[0.04, -0.84], [0.12, -0.8], [0.14, -0.52], [0.105, -0.52], [0.095, -0.7], [0.07, -0.6], [0.165, -0.28], [0.06, -0.28], [0.055, 0], [0.018, 0], [0.012, -0.28]];
 const uid = () => (Math.random().toString(36).slice(2) + '00000000').slice(0, 8);
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ink = (hex) => { const v = parseInt(hex.slice(1), 16); return ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 > 150 ? '#111' : '#fff'; };
 const font = (px, w = 700) => `${w} ${px}px Pretendard, -apple-system, "Segoe UI", sans-serif`;
 const r2 = (v) => Math.round(v * 1e4) / 1e4;
 
-export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam, canWrite, plan, shots }) {
+export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam, canWrite, plan, shots, marks }) {
   let people = Array.isArray(meta.people) ? meta.people : [];
   let notes = Array.isArray(meta.notes) ? meta.notes : [];
   let tool = 'select', sel = null, editing = false, moving = false, addingPath = false, drag = null, draft = null, hoverPt = null;
@@ -144,9 +147,10 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     const p = [x, y];
     for (const b of xBtns) if (near(p, b, 10)) return { kind: 'noteX', id: b.id };
     if (sel?.kind === 'shot') { const s = shot(sel.id); if (s && near(p, aimHandle(s), 11)) return { kind: 'aim', id: s.id }; }
-    for (const s of [...shots.list].reverse()) if (near(p, proj(s.eye), 15)) return { kind: 'shot', id: s.id };
-    for (const pp of [...people].reverse()) for (let i = pp.path.length - 1; i >= 0; i--) if (near(p, proj(pp.path[i]), 13)) return { kind: 'person', id: pp.id, idx: i };
+    if (marks.cam && shots.open) for (const s of [...shots.list].reverse()) if (near(p, proj(s.eye), 15)) return { kind: 'shot', id: s.id };
+    if (marks.person || marks.path) for (const pp of [...people].reverse()) for (let i = pp.path.length - 1; i >= 0; i--) if (near(p, proj(pp.path[i]), 13)) return { kind: 'person', id: pp.id, idx: i };
     for (const n of [...notes].reverse()) {
+      if (!marks[n.kind]) continue;
       const sp = n.pts.map(proj);
       for (let i = 0; i < sp.length; i++) if (near(p, sp[i], 10)) return { kind: 'note', id: n.id, idx: i };
       if (n.kind === 'text' && sp[0] && x >= sp[0][0] - 6 && x <= sp[0][0] + 12 + n.text.length * 8 && Math.abs(y - sp[0][1]) < 14) return { kind: 'note', id: n.id, idx: -1 };
@@ -195,6 +199,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
       else if (a === 'path') { addingPath = !addingPath; popKey = ''; changed(); if (addingPath) toast('바닥을 차례로 클릭해 동선을 이어 그리세요 (Esc: 끝)'); }
       else if (a === 'dropPoint') { if (p.path.length > 1) { p.path.splice(p.at, 1); p.at = Math.min(p.at, p.path.length - 1); popKey = ''; save(); } }
       else if (a === 'swatch') editSel({ color: v });
+      else if (a === 'sex') editSel({ sex: v });
       else if (a === 'delete') removeSel();
     } else if (k === 'note') {
       if (a === 'swatch') editSel({ color: v });
@@ -251,7 +256,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
       }
       if (tool === 'person') {
         const n = people.length;
-        const p = { id: uid(), name: `인물 ${String.fromCharCode(65 + (n % 26))}`, color: COLORS[(n + 3) % COLORS.length], h: 1.7, at: 0, path: [[r2(f[0]), r2(fy), r2(f[2])]] };
+        const p = { id: uid(), name: `인물 ${String.fromCharCode(65 + (n % 26))}`, color: COLORS[(n + 3) % COLORS.length], h: 1.7, sex: 'm', at: 0, path: [[r2(f[0]), r2(fy), r2(f[2])]] };
         people.push(p); setTool('select'); select({ kind: 'person', id: p.id }); save();
         return true;
       }
@@ -365,6 +370,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
       const p = person(sel.id); if (!p) return '';
       return `<div class="dp-head"><input name="name" value="${esc(p.name)}" maxlength="40" aria-label="이름"></div>
         <div class="dp-sw">${COLORS.map((c) => `<button data-act="swatch" data-v="${c}" style="background:${c}" aria-pressed="${c === p.color}" aria-label="색"></button>`).join('')}<input type="color" name="color" value="${p.color}"></div>
+        <div class="dp-row"><button data-act="sex" data-v="m" aria-pressed="${p.sex !== 'f'}">남</button><button data-act="sex" data-v="f" aria-pressed="${p.sex === 'f'}">여</button></div>
         <div class="dp-grid"><span>키</span><button data-act="hDown">−</button><b>${p.h.toFixed(2)} m</b><button data-act="hUp">+</button>
           <span>위치</span><button data-act="prev">◀</button><b>${p.at + 1} / ${p.path.length}</b><button data-act="next">▶</button></div>
         <div class="dp-row"><button data-act="path" aria-pressed="${addingPath}">동선 추가</button>${p.path.length > 1 ? '<button data-act="dropPoint">이 점 지우기</button>' : ''}<button data-act="delete" class="dp-del">지우기</button></div>
@@ -448,7 +454,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     if (on && topView()) for (const q of sp) if (q) { g.fillStyle = '#fff'; g.beginPath(); g.arc(q[0], q[1], 4.5, 0, 7); g.fill(); g.strokeStyle = c; g.lineWidth = 2; g.stroke(); }
   }
   /** a person: the blocking path on the floor, and their silhouette at the point they stand at */
-  function drawPerson(g, p, pr, { on = false, path = true } = {}) {
+  function drawPerson(g, p, pr, { on = false, path = true, body = true } = {}) {
     const sp = p.path.map(pr), c = p.color, s1 = scale();
     if (path && sp.length > 1) {
       g.strokeStyle = c; g.fillStyle = c; g.lineWidth = on ? 2.6 : 1.8; g.setLineDash([7, 5]);
@@ -466,6 +472,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
         g.font = font(10, 800); g.fillStyle = '#fff'; g.fillText(String(i + 1), q[0], q[1] + 0.5);
       });
     }
+    if (!body) return;
     const feet = p.path[p.at], pf = sp[p.at], ph = pr([feet[0], feet[1] + p.h / s1, feet[2]]);
     if (!pf) return;
     const nxt = p.path[p.at + 1] || null, prv = p.path[p.at - 1] || null;
@@ -488,11 +495,11 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     g.save(); g.translate(pf[0], pf[1]); g.rotate(an); g.scale(h, h);
     g.beginPath();
     g.arc(0, -0.915, 0.07, 0, 7);
-    g.moveTo(-0.045, -0.84); g.lineTo(0.045, -0.84);
-    g.lineTo(0.13, -0.8); g.lineTo(0.15, -0.5); g.lineTo(0.11, -0.5); g.lineTo(0.1, -0.7);
-    g.lineTo(0.09, -0.46); g.lineTo(0.075, 0); g.lineTo(0.02, 0); g.lineTo(0.005, -0.42);
-    g.lineTo(-0.005, -0.42); g.lineTo(-0.02, 0); g.lineTo(-0.075, 0); g.lineTo(-0.09, -0.46);
-    g.lineTo(-0.1, -0.7); g.lineTo(-0.11, -0.5); g.lineTo(-0.15, -0.5); g.lineTo(-0.13, -0.8); g.closePath();
+    const half = p.sex === 'f' ? FEMALE : MALE;      // right half of the outline, mirrored for the left
+    g.moveTo(-half[0][0], half[0][1]);
+    for (const [x, y] of half) g.lineTo(x, y);
+    for (const [x, y] of [...half].reverse()) g.lineTo(-x, y);
+    g.closePath();
     g.restore();
     g.globalAlpha = 0.82; g.fillStyle = c; g.fill(); g.globalAlpha = 1;
     g.strokeStyle = on ? '#fff' : 'rgba(0,0,0,.55)'; g.lineWidth = on ? 2 : 1; g.stroke();
@@ -514,8 +521,8 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
     xBtns = [];
-    for (const n of notes) drawNote(g, n, sel?.kind === 'note' && sel.id === n.id);
-    for (const p of people) drawPerson(g, p, proj, { on: sel?.kind === 'person' && sel.id === p.id });
+    for (const n of notes) if (marks[n.kind]) drawNote(g, n, sel?.kind === 'note' && sel.id === n.id);
+    if (marks.person || marks.path) for (const p of people) drawPerson(g, p, proj, { on: sel?.kind === 'person' && sel.id === p.id, path: marks.path, body: marks.person });
     if (topView() && sel?.kind === 'shot') {
       const s = shot(sel.id), a = s && aimHandle(s), pe = s && proj(s.eye);
       if (a && pe) {
@@ -539,5 +546,5 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
   function drawPeople(g, pr) { for (const p of people) drawPerson(g, p, pr, { path: false }); }
 
   setTool('select');
-  return { handle, draw, drawPeople, get people() { return people; }, get notes() { return notes; }, get state() { return { tool, sel, addingPath, drag: drag && drag.what, draft: draft && draft.kind }; } };
+  return { handle, draw, drawPeople, redraw: changed, get people() { return people; }, get notes() { return notes; }, get state() { return { tool, sel, addingPath, drag: drag && drag.what, draft: draft && draft.kind }; } };
 }

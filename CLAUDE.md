@@ -16,6 +16,7 @@ Talk to the owner in Korean; keep UI text Korean.
 | vendor/st/convert-lod.js (from tools/convert-lod.src.js) | PLY → SuperSplat LOD + SOG, **in the browser** (Web Worker, WebGPU decimation). Only the converted files are uploaded |
 | viewer.html · viewer.js · viewer.css | the SuperSplat viewer (`@playcanvas/supersplat-viewer`, PlayCanvas) + our camera mode, cover save, sun button |
 | shots.js | saved camera angles ("컷"): shutter in camera mode (after entering a shot from the list: overwrite / new / cancel), label + colour (editable), list on the right, camera markers with height, GPS → Naver map; the info bar is drawn at download |
+| (viewer.js) | eye button in the toolbar: a list of what is drawn (모두 보기 + 카메라 / 인물 / 동선 / 메모 / 화살표 / 자 / 영역); shot pictures still include people |
 | plan.js | 평면도 (P; side / quarter views were removed for now): orthographic top camera cut at a height, north up (turnable), pan / zoom; compass bottom left |
 | design.js | set design in the plan view: edit / add cameras (move, lock, boom, pan, tilt, aim handle), people (silhouette + blocking path), notes (text, arrow, ruler, area); click = drag, double-click = edit; Ctrl+Z / Ctrl+Shift+Z undo (people, notes, shot poses; not adding / deleting cameras) |
 | map.html · map.js · map.css | field map for the crew (Leaflet + Esri imagery, read only): cameras with view wedges, people, notes; Google / Naver links, copy coordinates |
@@ -30,7 +31,7 @@ format 'lod', geo {lat, lon, north, north_set, date, time, source},
 shots [{id, n (label, e.g. "3" or "3A"), color, eye, target, lens, aspect, v (saved at, ms)}] (pictures = the frame only, shots/<id>.jpg;
 images of shots dropped from the list are deleted), ground {y, scale (m per scene unit, default 1 = scene units are metres), scale_set,
 anchor [x, z] (scene point at geo lat/lon; default origin)}. Shot GPS = geo + north + scale + anchor (geo.js sceneToGps).
-people [{id, name, color, h (m), at, path [[x,y,z]…]}], notes [{id, kind text|arrow|ruler|area, color, text, pts}]; shots may have locked.
+people [{id, name, color, h (m), sex m|f, at, path [[x,y,z]…]}], notes [{id, kind text|arrow|ruler|area, color, text, pts}]; shots may have locked.
 
 ## Run on a new computer
 

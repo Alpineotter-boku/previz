@@ -27,7 +27,7 @@ const colorOf = (s) => s.color || COLORS[((parseInt(s.n, 10) || 1) - 1) % COLORS
 const ink = (hex) => { const v = parseInt(hex.slice(1), 16); return ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 > 150 ? '#111' : '#fff'; };
 const ymdhm = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 
-export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, getGeo, canWrite, cam, drawPeople }) {
+export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, getGeo, canWrite, cam, drawPeople, marks }) {
   let shots = Array.isArray(meta.shots) ? meta.shots.slice() : [];
   let ground = meta.ground || null;
   let open = false, active = null, editing = null, busy = false, picking = null, firstPoint = null, lastKey = '';
@@ -366,7 +366,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     const g = canvas.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
-    if (!open || !shots.length) return;
+    if (!open || !shots.length || !marks.cam) return;
     const pos = c.getPosition(), fw = c.forward, tmp = new pos.constructor(), out = new pos.constructor();
     const proj = (p) => {
       if ((p[0] - pos.x) * fw.x + (p[1] - pos.y) * fw.y + (p[2] - pos.z) * fw.z < 0.02) return null;
@@ -432,7 +432,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   renderList();
   if (shots.length) setOpen(true);
   return {
-    draw, snap, setOpen, refresh: () => { renderList(); redraw(); },
+    draw, snap, setOpen, redraw, refresh: () => { renderList(); redraw(); },
     get open() { return open; }, get picking() { return !!picking; }, get ground() { return ground; },
     get list() { return shots; }, get active() { return active; }, set active(v) { active = v; renderList(); redraw(); },
     update, add, go, colorOf, height, gpsOf, bearing: (s) => sceneBearing(sub(s.target, s.eye), getGeo()),

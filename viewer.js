@@ -67,9 +67,49 @@ async function openScene() {
     if (sun) viewer.app.on('update', sun.draw);                    // after the lens: draws with this frame's camera
     if (shots) viewer.app.on('update', shots.draw);
     if (design) viewer.app.on('update', design.draw);
+    // a few frames of fresh overlays after the view changes (plan / camera mode): the camera settles over frames
+    let viewKey = '', burst = 0;
+    viewer.app.on('update', () => {
+      const k = `${plan?.on}${camState.on}`;
+      if (k !== viewKey) { viewKey = k; burst = 30; }
+      if (burst > 0) { burst--; shots?.redraw(); design?.redraw(); }
+    });
     window.__viewerReady = true;
     if (meta.thumb_auto && canWrite) autoCover();
   });
+}
+
+// ================================================================= what is drawn over the scene (eye button)
+const MARKS = [['cam', '카메라'], ['person', '인물'], ['path', '동선'], ['text', '메모'], ['arrow', '화살표'], ['ruler', '자'], ['area', '영역']];
+const marks = Object.fromEntries(MARKS.map(([k]) => [k, true]));
+/** the eye button opens a list: 모두 보기 (all on / off) and a tick for each kind */
+function mountMarks(root, btn) {
+  const pop = document.createElement('div');
+  pop.className = 'marks-pop'; pop.hidden = true;
+  pop.innerHTML = '<label class="mk-all"><input type="checkbox" data-k="all" checked> 모두 보기</label>'
+    + MARKS.map(([k, t]) => `<label><input type="checkbox" data-k="${k}" checked> ${t}</label>`).join('');
+  root.appendChild(pop);
+  const boxes = [...pop.querySelectorAll('input')], all = boxes[0];
+  pop.addEventListener('change', (e) => {
+    const k = e.target.dataset.k;
+    if (k === 'all') for (const [m] of MARKS) marks[m] = all.checked;
+    else marks[k] = e.target.checked;
+    for (const b of boxes.slice(1)) b.checked = marks[b.dataset.k];
+    const on = MARKS.filter(([m]) => marks[m]).length;
+    all.checked = on === MARKS.length; all.indeterminate = on > 0 && on < MARKS.length;
+    btn.classList.toggle('pv-on', on > 0);
+    shots?.redraw(); design?.redraw();
+  });
+  for (const t of ['keydown', 'keyup']) pop.addEventListener(t, (e) => e.stopPropagation());
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pop.hidden = !pop.hidden;
+    if (pop.hidden) return;
+    const r = btn.getBoundingClientRect(), rr = root.getBoundingClientRect();
+    pop.style.right = `${Math.max(8, rr.right - r.right - 40)}px`;
+    pop.style.bottom = `${rr.bottom - r.top + 8}px`;
+  });
+  document.addEventListener('pointerdown', (e) => { if (!pop.hidden && !pop.contains(e.target) && e.target !== btn && !btn.contains(e.target)) pop.hidden = true; });
 }
 
 /** Our overlays inside the viewer (so they stay in fullscreen), and our buttons in its toolbar. */
@@ -84,13 +124,13 @@ function mountOverlays() {
   group.className = 'sse-buttonGroup';
   group.innerHTML = `<button id="camBtn" class="sse-controlButton pv-btn" title="카메라 모드 (C)">${ICON.cam}</button>`
     + `<button id="coverBtn" class="sse-controlButton pv-btn" title="지금 화면을 표지·시작 시점으로" hidden>${ICON.cover}</button>`
-    + `<button id="marksBtn" class="sse-controlButton pv-btn pv-on" title="카메라·인물·메모 표시 (켜고 끄기)">${ICON.eye}</button>`;
+    + `<button id="marksBtn" class="sse-controlButton pv-btn pv-on" title="화면에 보일 것 고르기 (카메라·인물·메모)">${ICON.eye}</button>`;
   const spacer = bar.querySelector('.sse-spacer');
   bar.insertBefore(group, spacer ? spacer.nextSibling : bar.firstChild);
   $('camBtn').addEventListener('click', toggleCam);
   $('coverBtn').addEventListener('click', () => saveCover());
   // annotations on / off: just the space when wanted
-  $('marksBtn').addEventListener('click', () => $('marksBtn').classList.toggle('pv-on', !document.body.classList.toggle('pv-clean')));
+  mountMarks(root, $('marksBtn'));
   $('coverBtn').hidden = !canWrite;
   sun = createSun({
     root, ui, bar: group, meta, id, api, toast,
@@ -101,7 +141,7 @@ function mountOverlays() {
     root, ui, bar: group, meta, id, api, toast,
     getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite, getGeo: () => sun.geo,
     cam: { state: camState, enter: enterCam, layout: layoutCam, currentView, flash, renderPose },
-    drawPeople: (g, proj) => design?.drawPeople(g, proj),
+    drawPeople: (g, proj) => design?.drawPeople(g, proj), marks,
   });
   window.__shots = shots;
   plan = createPlan({
@@ -111,7 +151,7 @@ function mountOverlays() {
   window.__plan = plan;
   design = createDesign({
     root, ui, id, meta, api, toast, getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite,
-    plan, shots, cam: camState,
+    plan, shots, cam: camState, marks,
   });
   plan.setHandler(design.handle);
   window.__design = design;

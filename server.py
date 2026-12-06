@@ -398,7 +398,7 @@ def clean_person(p):
     if not path or not 0.3 <= h <= 3:
         return None
     return {"id": p["id"], "name": str(p.get("name") or "")[:40], "color": color_of(p.get("color")) or "#ffffff",
-            "h": round(h, 2), "at": min(max(at, 0), len(path) - 1), "path": path}
+            "h": round(h, 2), "sex": "f" if p.get("sex") == "f" else "m", "at": min(max(at, 0), len(path) - 1), "path": path}
 
 
 def clean_note(n):
