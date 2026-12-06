@@ -35,6 +35,13 @@ python server.py            # any Python 3, no packages; then http://localhost:8
 - Only to change the converter or update PlayCanvas: `mkdir _deps; cd _deps; npm init -y; npm install playcanvas@2.24.3 @playcanvas/splat-transform@3.13.1 @playcanvas/supersplat-viewer@1.44.0 esbuild@0.25.12`, then `node tools/build.mjs` from the repo root.
 - Try the online setup locally: `node worker/dev.mjs` and open `http://localhost:8090/?api=http://localhost:8787`.
 
+## Keep it movable (owner plans to leave GitHub Pages for paid hosting)
+
+- The front end stays plain static files with relative paths: no build step for pages, no `/previz/` base path, no GitHub-only features.
+- Host names live only in config.js (`ONLINE`). Never hard-code the Worker or Pages URL elsewhere.
+- Storage goes through the Worker's small API (api.js) and plain R2 keys (`scenes/<id>/...`), so the data can be copied to any S3-compatible store and server.py / worker.js can be ported.
+- New features: no lock-in to one vendor's special service unless the owner agrees.
+
 ## Things that bite
 
 - **worker/worker.js changes need a manual redeploy**: Cloudflare dashboard → Workers & Pages → previz-api → Edit code → paste the whole file → Deploy. Tell the owner every time it changes (copy it to their clipboard if on their machine).
