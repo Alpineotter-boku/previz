@@ -71,7 +71,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
   function save() { persist(); checkpoint(); }
   function persist() {
     changed();
-    if (!canWrite()) { if (!warned) { warned = true; toast('업로드 키가 없어 이 화면에서만 보이고 저장되지 않습니다'); } return; }
+    if (!canWrite()) { if (!warned) { warned = true; toast('보기 전용 설계라 이 화면에서만 바뀌고 저장되지 않습니다'); } return; }
     clearTimeout(saveT);
     saveT = setTimeout(async () => {
       // the local lists stay as they are: newer edits may have come in while this was on its way

@@ -66,7 +66,7 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
     localStorage.setItem(`previz:geo:${id}`, JSON.stringify(geo));
     clearTimeout(saveT);
     saveT = setTimeout(async () => {
-      if (!canWrite()) { if (!warned) { warned = true; toast('업로드 키가 없어 이 브라우저에만 저장됩니다'); } return; }
+      if (!canWrite()) { if (!warned) { warned = true; toast('로그인한 회원만 위치를 저장할 수 있습니다 (이 화면에서만 바뀝니다)'); } return; }
       try { const m = await api.update(id, { geo }); if (m.geo) meta.geo = m.geo; } catch (e) { toast(`위치를 저장하지 못했습니다: ${e.message}`); }
     }, 700);
   }

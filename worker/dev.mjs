@@ -1,6 +1,6 @@
 // Run worker.js on this computer with a stand-in R2 bucket (a folder), to try the online setup before deploying.
 // usage: node worker/dev.mjs [port] [folder]      default 8787, worker/.r2-local
-//        UPLOAD_KEY=test node worker/dev.mjs       (the key the pages must send to upload)
+//        UPLOAD_KEY=test ADMIN_PASSWORD=... node worker/dev.mjs   (token signing key; the first admin password)
 // then open the pages with ?api=http://localhost:8787
 import http from 'node:http';
 import fs from 'node:fs';
@@ -32,6 +32,7 @@ function obj(key) {
     key, size: st.size, httpEtag: `"${st.size}-${st.mtimeMs}"`,
     get body() { return Readable.toWeb(fs.createReadStream(f)); },
     json: async () => JSON.parse(fs.readFileSync(f, 'utf8')),
+    arrayBuffer: async () => { const b = fs.readFileSync(f); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length); },
     writeHttpMetadata: (h) => h.set('Content-Type', ct),
   };
 }
@@ -88,7 +89,7 @@ const BUCKET = {
     };
   },
 };
-const env = { BUCKET, UPLOAD_KEY: process.env.UPLOAD_KEY || 'test' };
+const env = { BUCKET, UPLOAD_KEY: process.env.UPLOAD_KEY || 'test', ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || '' };
 
 http.createServer(async (req, res) => {
   const hasBody = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);

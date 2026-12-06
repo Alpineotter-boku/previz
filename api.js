@@ -1,17 +1,21 @@
 // Scene library API, the same for the local server (server.py) and the online one (worker/worker.js on Cloudflare).
 //
-//   GET    /api/info                       { backend: 'local' | 'cloud', write: bool }  (write: may this key change things)
-//   GET    /api/scenes                     all scenes, newest first;  GET /api/scenes/<id>  one
+//   GET    /api/info                       { backend: 'local' | 'cloud', write: bool, user }  (write: an approved account, not the guest)
+//   POST   /api/auth/login {id, password} -> { token, user } · /api/auth/signup {id, password, name, role, project} (waits for the admin)
+//   GET    /api/auth/me · POST /api/auth/password {old, new} · GET /api/users · POST /api/users/<uid> {status} · DELETE /api/users/<uid> (admin)
+//   GET    /api/scenes                     all scenes, newest first (logged in);  GET /api/scenes/<id>  one (anyone)
+//   GET    /api/scenes/<id>/designs        designs I may open by my account
+//   GET    /api/scenes/<id>/designs/<uid>?k=<key>   one design { owner, owner_name, shots, people, notes, can_edit, is_owner, share? }
+//   POST   /api/scenes/<id>/designs/<uid>?k=        { shots?, people?, notes?, share? { link none|view|edit, editors [uid] } }
+//   POST   /api/scenes/<id>/designs/<uid>/shots/<sid>?k=   JPEG of a saved camera angle
 //   POST   /api/scenes                     { name, file_name, info }  -> new scene (status 'uploading')
 //   PUT    /api/scenes/<id>/files/<path>   one file of the scene: lod-meta.json or <level>_<n>/<name>.webp|json
 //   POST   /api/scenes/<id>/complete       { files: [path, ...] }     -> status 'ready'
 //   POST   /api/scenes/<id>/thumb          JPEG  (?auto=1: the viewer's first render; kept only if no cover was chosen)
-//   POST   /api/scenes/<id>/shots/<sid>    JPEG of a saved camera angle
-//   POST   /api/scenes/<id>                { name } rename, { view: { eye, target } } start view, { geo }, { ground: { y, scale } },
-//                                          { shots: [{ id, n, eye, target, lens, aspect, v }] } (images of shots left out are deleted)
+//   POST   /api/scenes/<id>                { name } rename (who uploaded it, or the admin), { view: { eye, target } } start view, { geo }, { ground }
 //   DELETE /api/scenes/<id>
 //   GET    /files/<id>/scene/<path> · /files/<id>/thumb.jpg    (scene.splat: scenes from the first version)
-// Writes need the upload key (header X-Previz-Key) online; locally anything goes.
+// The login token goes in the Authorization header (Bearer).
 import { API_BASE_DEFAULT } from './config.js';
 
 const q = new URLSearchParams(location.search);
@@ -19,9 +23,9 @@ if (q.get('api') != null) sessionStorage.setItem('previz:api', q.get('api'));
 const stored = sessionStorage.getItem('previz:api');
 export const API_BASE = (stored != null ? stored : API_BASE_DEFAULT).replace(/\/+$/, '');
 
-const KEY = 'previz:key';
-export const getKey = () => localStorage.getItem(KEY) || '';
-export const setKey = (k) => (k ? localStorage.setItem(KEY, k) : localStorage.removeItem(KEY));
+const TOKEN = 'previz:token';
+const getToken = () => localStorage.getItem(TOKEN) || '';
+const auth = (h) => { const t = getToken(); if (t) h.Authorization = `Bearer ${t}`; return h; };
 
 /** Absolute URL for an API path or a path the API returned (file / thumb). */
 export function url(p) {
@@ -31,14 +35,14 @@ export function url(p) {
 }
 
 async function call(method, path, body, { raw = false, type } = {}) {
-  const headers = {};
-  const k = getKey(); if (k) headers['X-Previz-Key'] = k;
+  const headers = auth({});
   if (body != null && !(body instanceof Blob) && !(body instanceof ArrayBuffer)) { body = JSON.stringify(body); headers['Content-Type'] = 'application/json'; }
   else if (type) headers['Content-Type'] = type;
   const r = await fetch(url(path), { method, headers, body });
   if (raw) return r;
   let data = null;
   try { data = await r.json(); } catch (e) { /* not json */ }
+  if (r.status === 401 && path !== 'api/auth/login') localStorage.removeItem(TOKEN);   // expired or removed account: log in again
   if (!r.ok) { const err = new Error((data && data.error) || `HTTP ${r.status}`); err.status = r.status; throw err; }
   return data;
 }
@@ -48,8 +52,27 @@ export const list = () => call('GET', 'api/scenes');
 export const get = (id) => call('GET', `api/scenes/${encodeURIComponent(id)}`);
 export const update = (id, changes) => call('POST', `api/scenes/${encodeURIComponent(id)}`, changes);
 export const remove = (id) => call('DELETE', `api/scenes/${encodeURIComponent(id)}`);
-export const putShot = (id, sid, blob) => call('POST', `api/scenes/${encodeURIComponent(id)}/shots/${sid}`, blob, { type: 'image/jpeg' });
-export const shotUrl = (id, s) => url(`files/${encodeURIComponent(id)}/shots/${s.id}.jpg?v=${s.v}`);
+
+// accounts
+export async function login(id, password) {
+  const r = await call('POST', 'api/auth/login', { id, password });
+  localStorage.setItem(TOKEN, r.token);
+  return r.user;
+}
+export const logout = () => localStorage.removeItem(TOKEN);
+export const signup = (f) => call('POST', 'api/auth/signup', f);
+export const changePassword = (old, nw) => call('POST', 'api/auth/password', { old, new: nw });
+export const users = () => call('GET', 'api/users');
+export const setUserStatus = (uid, status) => call('POST', `api/users/${encodeURIComponent(uid)}`, { status });
+export const removeUser = (uid) => call('DELETE', `api/users/${encodeURIComponent(uid)}`);
+
+// designs: one per account per scene; k = the share link's key (when opened by link)
+const dpath = (id, uid, rest = '', k = '') => `api/scenes/${encodeURIComponent(id)}/designs${uid ? `/${encodeURIComponent(uid)}` : ''}${rest}${k ? `?k=${encodeURIComponent(k)}` : ''}`;
+export const designs = (id) => call('GET', dpath(id));
+export const getDesign = (id, uid, k) => call('GET', dpath(id, uid, '', k));
+export const saveDesign = (id, uid, k, changes) => call('POST', dpath(id, uid, '', k), changes);
+export const putDesignShot = (id, uid, k, sid, blob) => call('POST', dpath(id, uid, `/shots/${sid}`, k), blob, { type: 'image/jpeg' });
+export const designShotUrl = (id, uid, s) => url(`files/${encodeURIComponent(id)}/designs/${encodeURIComponent(uid)}/shots/${s.id}.jpg?v=${s.v}`);
 export const putThumb =(id, blob, auto = false) => call('POST', `api/scenes/${encodeURIComponent(id)}/thumb${auto ? '?auto=1' : ''}`, blob, { type: 'image/jpeg' });
 
 /**
@@ -93,7 +116,7 @@ function putWithProgress(path, blob, onBytes) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open('PUT', url(path));
-    const k = getKey(); if (k) x.setRequestHeader('X-Previz-Key', k);
+    const t = getToken(); if (t) x.setRequestHeader('Authorization', `Bearer ${t}`);
     x.upload.onprogress = (e) => e.lengthComputable && onBytes(e.loaded);
     x.onload = () => {
       let d = null; try { d = JSON.parse(x.responseText); } catch (e) { /* */ }

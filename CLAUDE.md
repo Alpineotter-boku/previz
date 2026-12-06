@@ -22,13 +22,23 @@ Talk to the owner in Korean; keep UI text Korean.
 | map.html · map.js · map.css | field map for the crew (Leaflet + Esri imagery, read only): cameras with view wedges, people, notes; Google / Naver links, copy coordinates |
 | sun.js · geo.js | sun path overlay; GPS from original video/photo (read locally, never uploaded); NOAA sun position |
 | api.js · config.js | one API for both backends; config picks local (`''` on localhost) or the Worker |
-| server.py | local backend on http://localhost:8090 (`library/` folder, gitignored) |
-| worker/worker.js | online backend (R2). `worker/dev.mjs` runs it locally with a folder as R2 (port 8787, key `test`) |
+| server.py | local backend on http://localhost:8090 (`library/` folder, gitignored; `PREVIZ_LIB` points it elsewhere for tests) |
+| worker/worker.js | online backend (R2), accounts and designs. `worker/dev.mjs` runs it locally with a folder as R2 (port 8787) |
 | tools/build.mjs | rebuilds vendor/ from `_deps/node_modules` (gitignored) |
 
-Scene meta (meta.json): name, splats, lod_counts, light_size, view {eye, target} (start view), thumb,
-format 'lod', geo {lat, lon, north, north_set, date, time, source},
-shots [{id, n (label, e.g. "3" or "3A"), color, eye, target, lens, aspect, v (saved at, ms)}] (pictures = the frame only, shots/<id>.jpg;
+Accounts: users/<uid>.json {id, pass (PBKDF2), name, role, project, status pending|ok, admin?, guest?} (local: library/_users/).
+Sign-up waits for the admin (회원 관리 on the library page). guest / guest looks only. Login token: HMAC-signed (Worker: UPLOAD_KEY
+or SESSION_SECRET; local: library/_secret), sent as Authorization: Bearer. Scenes: any approved account uploads; rename / delete =
+meta.owner (old scenes: admin) or the admin; geo / ground / start view / cover = any approved account.
+
+Designs (one per account per scene): scenes/<id>/designs/<uid>.json {owner, key, share {link none|view|edit, editors [uid]},
+shots, people, notes, updated} + designs/<uid>/shots/<sid>.jpg. Owner and named editors edit; the link (viewer.html?id&d=<uid>&k=<key>)
+views or edits as share.link says; the admin views all. Old scenes' meta shots/people/notes move to the owner's (admin) design
+on first read. Whole lists are saved: two editors at once overwrite each other (shortcut in worker.js).
+
+Scene meta (meta.json): name, splats, lod_counts, light_size, view {eye, target} (start view), thumb, owner,
+format 'lod', geo {lat, lon, north, north_set, date, time, source}, ground (below). In a design:
+shots [{id, n (label, e.g. "3" or "3A"), color, eye, target, lens, aspect, v (saved at, ms)}] (pictures = the frame only, designs/<uid>/shots/<id>.jpg;
 images of shots dropped from the list are deleted), ground {y, scale (m per scene unit, default 1 = scene units are metres), scale_set,
 anchor [x, z] (scene point at geo lat/lon; default origin)}. Shot GPS = geo + north + scale + anchor (geo.js sceneToGps).
 people [{id, name, color, h (m), sex m|f, at, path [[x,y,z]…]}], notes [{id, kind text|arrow|ruler|area, color, text, pts}]; shots may have locked.
@@ -42,7 +52,7 @@ python server.py            # any Python 3, no packages; then http://localhost:8
 ```
 - The local library starts empty (scenes in `library/` stay on the computer that made them). The online library is shared.
 - Only to change the converter or update PlayCanvas: `mkdir _deps; cd _deps; npm init -y; npm install playcanvas@2.24.3 @playcanvas/splat-transform@3.13.1 @playcanvas/supersplat-viewer@1.44.0 esbuild@0.25.12`, then `node tools/build.mjs` from the repo root.
-- Try the online setup locally: `node worker/dev.mjs` and open `http://localhost:8090/?api=http://localhost:8787`.
+- Try the online setup locally: `ADMIN_PASSWORD=... node worker/dev.mjs` and open `http://localhost:8090/?api=http://localhost:8787`.
 
 ## Keep it movable (owner plans to leave GitHub Pages for paid hosting)
 
@@ -54,7 +64,8 @@ python server.py            # any Python 3, no packages; then http://localhost:8
 ## Things that bite
 
 - **worker/worker.js changes need a manual redeploy**: Cloudflare dashboard → Workers & Pages → previz-api → Edit code → paste the whole file → Deploy. Tell the owner every time it changes (copy it to their clipboard if on their machine).
-- The upload key (Worker secret `UPLOAD_KEY`) is never written anywhere in the repo or notes. The owner types it in the page.
+- Worker secrets `UPLOAD_KEY` (now signs login tokens) and `ADMIN_PASSWORD` (first password of "admin") are never written anywhere
+  in the repo or notes. Locally the first login as admin sets its password (or env PREVIZ_ADMIN_PASSWORD).
 - Orientation: PLYs are converted so the viewer (which turns non-SOG content by Euler 0,0,180) shows them upright.
   splat-transform's `processSource` applies its action list **last entry first**: `[[0,0,180], UP_EULER[up]]` = Rz180 · U · original.
 - SH bands are dropped (filterBands 0): palette k-means for SH is far too slow in the browser.

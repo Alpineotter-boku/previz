@@ -17,6 +17,10 @@ import { PROJECTION_PERSPECTIVE } from 'playcanvas';
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
 let meta = null, viewer = null, camEntity = null, canWrite = false, sun = null, shots = null, plan = null, design = null;
+// whose design is open (?d=<account>, mine by default) and the share link's key (?k=); canDesign: may I edit it
+const qs = new URLSearchParams(location.search);
+let me = null, dOwner = qs.get('d'), doc = null, canDesign = false;
+const dKey = qs.get('k') || '';
 
 // ================================================================= small helpers
 const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n || 0));
@@ -33,6 +37,9 @@ const ICON = {
 // ================================================================= open the scene
 async function openScene() {
   if (!id) { message('장면이 지정되지 않았습니다', true); return; }
+  const info = await api.info().catch(() => ({}));
+  me = info.user || null; canWrite = !!info.write;
+  if (!me && !dKey) { sessionStorage.setItem('previz:after', location.href); location.replace('./'); return; }   // log in first
   try { meta = await api.get(id); } catch (e) { meta = null; }
   if (!meta) { message('장면을 찾을 수 없습니다', true); return; }
   if (meta.status !== 'ready') { message('아직 올리는 중입니다. 라이브러리에서 끝난 뒤 열어 주세요', true); return; }
@@ -41,6 +48,7 @@ async function openScene() {
   const levels = meta.lod_counts ? ` · ${meta.lod_counts.length}단계` : '';
   $('sub').textContent = `${fmtCount(meta.splats)} 스플랫${levels} · ${Math.round((meta.light_size || 0) / 1e6)} MB`;
   if (meta.format !== 'lod') { message('첫 버전 형식(.splat)의 장면입니다. 원본 PLY를 다시 올려 주세요', true); return; }
+  await loadDesign();
 
   const settings = defaultSettings();
   const v = meta.view || {};
@@ -132,14 +140,22 @@ function mountOverlays() {
   // annotations on / off: just the space when wanted
   mountMarks(root, $('marksBtn'));
   $('coverBtn').hidden = !canWrite;
+  // shots, people and notes are saved into the open design; the rest (start view, geo, ground) into the scene
+  const dapi = {
+    ...api,
+    update: (sid, ch) => ('shots' in ch || 'people' in ch || 'notes' in ch ? api.saveDesign(sid, dOwner, dKey, ch) : api.update(sid, ch)),
+    putShot: (sid, shid, blob) => api.putDesignShot(sid, dOwner, dKey, shid, blob),
+    shotUrl: (sid, s) => api.designShotUrl(sid, dOwner, s),
+  };
   sun = createSun({
     root, ui, bar: group, meta, id, api, toast,
     getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite,
   });
   window.__sun = sun;
   shots = createShots({
-    root, ui, bar: group, meta, id, api, toast,
-    getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite, getGeo: () => sun.geo,
+    root, ui, bar: group, meta, id, api: dapi, toast,
+    getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canDesign, getGeo: () => sun.geo,
+    linkParams: () => ({ d: dOwner || '', k: dKey || doc?.share?.key || '' }),
     cam: { state: camState, enter: enterCam, layout: layoutCam, currentView, flash, renderPose },
     drawPeople: (g, proj) => design?.drawPeople(g, proj), marks,
   });
@@ -150,11 +166,84 @@ function mountOverlays() {
   });
   window.__plan = plan;
   design = createDesign({
-    root, ui, id, meta, api, toast, getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite,
+    root, ui, id, meta, api: dapi, toast, getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canDesign,
     plan, shots, cam: camState, marks,
   });
   plan.setHandler(design.handle);
   window.__design = design;
+}
+
+// ================================================================= designs: whose, switch, share
+async function loadDesign() {
+  if (!dOwner && me && !me.guest) dOwner = me.id;
+  if (dOwner) {
+    try { doc = await api.getDesign(id, dOwner, dKey); } catch (e) { doc = null; toast(e.status === 403 ? '이 설계를 볼 권한이 없습니다' : `설계를 불러오지 못했습니다: ${e.message}`); }
+  }
+  canDesign = !!doc?.can_edit;
+  Object.assign(meta, { shots: doc?.shots || [], people: doc?.people || [], notes: doc?.notes || [] });
+  renderDesignBar();
+}
+function renderDesignBar() {
+  const bar = $('designBar');
+  const who = doc ? (doc.is_owner ? '내 설계' : `${esc(doc.owner_name)}${doc.owner_role ? ` · ${esc(doc.owner_role)}` : ''}의 설계`) : '설계 없음';
+  bar.innerHTML = `<span>${who}${doc && !doc.can_edit ? ' <em>보기 전용</em>' : ''}</span>`
+    + (me ? '<button data-a="list">설계 바꾸기 ▾</button>' : '')
+    + (doc?.is_owner ? '<button data-a="share">공유</button>' : '');
+  bar.hidden = false;
+}
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const designUrl = (owner, k = '') => {
+  const u = new URL(location.href); u.search = '';
+  u.searchParams.set('id', id); u.searchParams.set('d', owner); if (k) u.searchParams.set('k', k);
+  const a = qs.get('api'); if (a != null) u.searchParams.set('api', a);
+  return u.href;
+};
+$('designBar').addEventListener('click', async (e) => {
+  const a = e.target.closest('button')?.dataset.a;
+  if (a === 'list') {
+    let list = [];
+    try { list = await api.designs(id); } catch (err) { toast(err.message); return; }
+    if (me && !me.guest && !list.some((x) => x.mine)) list.unshift({ owner: me.id, mine: true, shots: 0, people: 0, notes: 0, can_edit: true });
+    const pop = $('designList');
+    pop.innerHTML = list.map((x) => `<a href="${esc(designUrl(x.owner))}" class="${x.owner === dOwner ? 'on' : ''}"><b>${x.mine ? '내 설계' : esc(x.owner_name)}</b>
+      <span>${x.mine ? '' : `${esc(x.owner_role || '')} · `}컷 ${x.shots} · 인물 ${x.people} · 메모 ${x.notes}${x.can_edit ? '' : ' · 보기 전용'}</span></a>`).join('')
+      || '<p>열 수 있는 설계가 없습니다</p>';
+    pop.hidden = !pop.hidden;
+  }
+  if (a === 'share') openShare();
+});
+document.addEventListener('pointerdown', (e) => { const p = $('designList'); if (!p.hidden && !p.contains(e.target) && !$('designBar').contains(e.target)) p.hidden = true; });
+function openShare() {
+  const sh = doc.share, d = document.createElement('div');
+  d.className = 'pv-ask pv-share';
+  d.innerHTML = `<p>설계 공유</p>
+    <label>링크가 있는 사람<select name="link">
+      <option value="none">열 수 없음 (아래 아이디만)</option><option value="view">누구나 보기만</option><option value="edit">누구나 편집</option></select></label>
+    <label>편집할 수 있는 아이디 <small>쉼표로 나눠 적기</small><input name="editors" value="${esc(sh.editors.map((x) => x.id).join(', '))}" placeholder="예: kim, lee" autocapitalize="off"></label>
+    <small class="pv-share-who">${sh.editors.length ? `지금 편집 가능: ${sh.editors.map((x) => `${esc(x.name)}(${esc(x.id)})`).join(', ')}` : '아직 편집할 수 있는 사람이 없습니다. 기본은 나만 고칠 수 있습니다.'}</small>
+    <div><button data-k="copy">링크 복사</button><button data-k="close">닫기</button><button data-k="save" class="main">저장</button></div>`;
+  d.querySelector('select').value = sh.link;
+  d.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') d.remove(); });
+  d.addEventListener('click', async (e) => {
+    const k = e.target.dataset.k;
+    if (k === 'close') d.remove();
+    if (k === 'copy') {
+      try { await navigator.clipboard.writeText(designUrl(dOwner, doc.share.key)); toast(doc.share.link === 'none' ? '링크를 복사했습니다 (링크 공유가 꺼져 있어 지정한 아이디만 열 수 있습니다)' : '링크를 복사했습니다'); }
+      catch (err) { prompt('링크를 복사하세요', designUrl(dOwner, doc.share.key)); }
+    }
+    if (k === 'save') {
+      const editors = d.querySelector('[name=editors]').value.split(/[\s,]+/).filter(Boolean);
+      try {
+        const r = await api.saveDesign(id, dOwner, '', { share: { link: d.querySelector('select').value, editors } });
+        doc.share = r.share;
+        const dropped = editors.filter((x) => !r.share.editors.some((y) => y.id === x.toLowerCase()));
+        toast(dropped.length ? `저장했습니다. 없거나 승인되지 않은 아이디는 뺐습니다: ${dropped.join(', ')}` : '공유 설정을 저장했습니다');
+        d.remove();
+      } catch (err) { toast(err.message); }
+    }
+  });
+  document.querySelector('.sse-viewer')?.appendChild(d) || document.body.appendChild(d);
+  d.querySelector('select').focus();
 }
 
 // ================================================================= camera mode (viewfinder)
@@ -302,7 +391,7 @@ async function saveCover({ auto = false } = {}) {
     meta.view = (await api.update(id, { view: currentView() })).view || meta.view;
     toast('지금 화면을 표지와 시작 시점으로 저장했습니다');
   } catch (e) {
-    if (!auto) toast(e.status === 401 ? '라이브러리에서 업로드 키를 입력해야 저장할 수 있습니다' : `저장하지 못했습니다: ${e.message}`);
+    if (!auto) toast(e.status === 401 || e.status === 403 ? '로그인한 회원만 표지를 바꿀 수 있습니다' : `저장하지 못했습니다: ${e.message}`);
   }
 }
 
@@ -337,6 +426,5 @@ window.addEventListener('resize', () => { if (camState.on) requestAnimationFrame
 document.addEventListener('fullscreenchange', () => { if (camState.on) requestAnimationFrame(layoutCam); });
 
 buildStrips();
-api.info().then((i) => { canWrite = !!i.write; if ($('coverBtn')) $('coverBtn').hidden = !canWrite; shots?.refresh(); }).catch(() => {});
 openScene().catch((e) => { console.error(e); message(`열 수 없습니다: ${e && e.message ? e.message : e}`, true); });
 window.__cam = { enter: enterCam, exit: exitCam, state: camState, layout: layoutCam, lens };

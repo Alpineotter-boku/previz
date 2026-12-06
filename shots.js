@@ -27,7 +27,7 @@ const colorOf = (s) => s.color || COLORS[((parseInt(s.n, 10) || 1) - 1) % COLORS
 const ink = (hex) => { const v = parseInt(hex.slice(1), 16); return ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 > 150 ? '#111' : '#fff'; };
 const ymdhm = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 
-export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, getGeo, canWrite, cam, drawPeople, marks }) {
+export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, getGeo, canWrite, cam, drawPeople, marks, linkParams }) {
   let shots = Array.isArray(meta.shots) ? meta.shots.slice() : [];
   let ground = meta.ground || null;
   let open = false, active = null, editing = null, busy = false, picking = null, firstPoint = null, lastKey = '';
@@ -68,6 +68,9 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     if (!gpsOf([0, 0, 0])) { toast('해 동선 → 위치 · 북쪽 맞추기에서 장면 위치를 먼저 정해 주세요'); return; }
     const u = new URL('map.html', location.href); u.search = '';
     u.searchParams.set('id', id);
+    const lp = linkParams();
+    if (lp.d) u.searchParams.set('d', lp.d);
+    if (lp.k) u.searchParams.set('k', lp.k);
     const apiParam = new URLSearchParams(location.search).get('api'); if (apiParam != null) u.searchParams.set('api', apiParam);
     copy(u.href, '현장 지도 링크를 복사했습니다');
     window.open(u.href, '_blank');
@@ -151,7 +154,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   // ---------------------------------------------------------------- save a shot
   async function snap() {
     if (!cam.state.on || busy) return;
-    if (!canWrite()) { toast('라이브러리에서 업로드 키를 입력해야 컷을 저장할 수 있습니다'); return; }
+    if (!canWrite()) { toast('보기 전용 설계입니다. 내 설계에서 컷을 저장하세요'); return; }
     busy = true;
     shutter.classList.add('busy');
     try {
@@ -178,7 +181,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
       if (!open) setOpen(true);
       toast(`컷 ${s.n} 저장했습니다`);
     } catch (e) {
-      toast(e.status === 401 ? '라이브러리에서 업로드 키를 입력해야 저장할 수 있습니다' : `저장하지 못했습니다: ${e.message}`);
+      toast(e.status === 401 || e.status === 403 ? '이 설계를 고칠 권한이 없습니다' : `저장하지 못했습니다: ${e.message}`);
     } finally {
       busy = false; shutter.classList.remove('busy');
     }
@@ -213,7 +216,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     redraw();
     if (live) return;
     renderList();
-    if (!canWrite()) { toast('업로드 키가 없어 바꾼 내용이 저장되지 않습니다'); return; }
+    if (!canWrite()) { toast('보기 전용 설계라 바꾼 내용이 저장되지 않습니다'); return; }
     // saved as they are here (not replaced by the reply: newer edits may have come in meanwhile)
     clearTimeout(saveT); saveT = setTimeout(() => api.update(id, { shots }).catch((e) => toast(`저장하지 못했습니다: ${e.message}`)), 500);
     clearTimeout(renderT); renderT = setTimeout(rerender, 1200);
@@ -228,7 +231,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   }
   /** A new shot placed in the plan view. */
   async function add(pose) {
-    if (!canWrite()) { toast('라이브러리에서 업로드 키를 입력해야 카메라를 추가할 수 있습니다'); return null; }
+    if (!canWrite()) { toast('보기 전용 설계입니다. 내 설계에서 카메라를 추가하세요'); return null; }
     const next = shots.reduce((m, x) => Math.max(m, parseInt(x.n, 10) || 0), 0) + 1;
     const s = { id: uid(), n: String(next), color: COLORS[(next - 1) % COLORS.length], lens: cam.state.lens, aspect: cam.state.aspect, ...pose, v: Date.now() };
     try {

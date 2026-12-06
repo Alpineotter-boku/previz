@@ -28,7 +28,8 @@ function offset(lat, lon, b, m) {
   return [lat + Math.cos(r) * m / 111320, lon + Math.sin(r) * m / (111320 * Math.cos(lat * Math.PI / 180))];
 }
 
-const id = new URLSearchParams(location.search).get('id');
+const qs = new URLSearchParams(location.search), id = qs.get('id');
+const dOwner = qs.get('d'), dKey = qs.get('k') || '';      // whose design (cameras, people, notes) and the share link's key
 const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([37.5665, 126.978], 17);
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 const base = Object.fromEntries(Object.entries(LAYERS).map(([k, [u, o]]) => [k, L.tileLayer(u, o)]));
@@ -52,6 +53,9 @@ async function load() {
   $('name').textContent = meta.name;
   const geo = meta.geo, ground = meta.ground || null, sc = (ground && ground.scale) || 1;
   if (!geo || !Number.isFinite(geo.lat)) { $('list').innerHTML = '<p class="m-empty">이 장면은 아직 위치가 정해지지 않았습니다.<br>뷰어 → 해 동선 → 위치 · 북쪽 맞추기에서 정해 주세요.</p>'; return; }
+  let doc = null;
+  if (dOwner) { try { doc = await api.getDesign(id, dOwner, dKey); } catch (e) { toast(e.status === 403 ? '이 설계를 볼 권한이 없습니다 (로그인하거나 공유 링크로 여세요)' : '설계를 불러오지 못했습니다'); } }
+  Object.assign(meta, { shots: doc?.shots || [], people: doc?.people || [], notes: doc?.notes || [] });
   const gps = (p) => { const g = sceneToGps(p, geo, ground); return [g.lat, g.lon]; };
   const bounds = L.latLngBounds([[geo.lat, geo.lon]]);
 
@@ -79,7 +83,7 @@ async function load() {
     L.polygon(wedge, { color: c, weight: 1.5, fillColor: c, fillOpacity: 0.3, interactive: false }).addTo(map);
     const h = ground ? `${((s.eye[1] - ground.y) * sc).toFixed(2)} m` : '—';
     const coords = `${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}`;
-    const html = `<div class="m-pop"><img src="${esc(api.shotUrl(id, s))}" alt=""><b style="--c:${c};--ink:${ink(c)}">${esc(s.n)}</b>
+    const html = `<div class="m-pop"><img src="${esc(api.designShotUrl(id, dOwner, s))}" alt=""><b style="--c:${c};--ink:${ink(c)}">${esc(s.n)}</b>
       <p>${s.lens}mm · 높이 ${h} · 방향 ${b.toFixed(0)}°<br><span>${coords}</span></p>
       <div><a href="${googleMapsUrl(g.lat, g.lon)}" target="_blank" rel="noopener">Google 지도</a><a href="${naverMapUrl(g.lat, g.lon)}" target="_blank" rel="noopener">네이버 지도</a><button data-copy="${coords}">좌표 복사</button></div></div>`;
     const mk = L.marker([g.lat, g.lon], { icon: L.divIcon({ className: '', html: `<div class="m-cam" style="--c:${c};--ink:${ink(c)}">${esc(s.n)}</div>`, iconSize: [0, 0] }) }).addTo(map).bindPopup(html, { maxWidth: 260 });

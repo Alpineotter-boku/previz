@@ -106,3 +106,28 @@ body.dragging .dropzone { display: grid; }
 .linkbtn:hover { text-decoration: underline; }
 
 [hidden] { display: none !important; }
+
+/* accounts: log in / sign up, the admin's list */
+.auth { padding-top: 56px; padding-bottom: 80px; display: grid; place-items: center; }
+.auth-card { width: min(400px, 100%); border: 1px solid var(--line); padding: 26px 28px 22px; }
+.auth-tabs { display: flex; margin-bottom: 18px; border-bottom: 1px solid var(--line); }
+.auth-tabs button { flex: 1; border: 0; background: none; padding: 10px 0; font-size: 15px; font-weight: 650; color: var(--ink-3); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.auth-tabs button[aria-pressed="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.auth form, .dlg form { display: flex; flex-direction: column; gap: 12px; }
+.auth label, .dlg label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.auth input, .dlg input { height: 40px; padding: 0 12px; border: 1px solid var(--line); font: 15px var(--sans); color: var(--ink); }
+.auth input:focus, .dlg input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.auth .btn { justify-content: center; height: 42px; margin-top: 4px; font-size: 15px; }
+.auth-note { margin: 0; font-size: 12.5px; color: var(--ink-3); }
+.who-name { margin-left: 14px; font-weight: 650; color: var(--ink); letter-spacing: 0 !important; }
+body:not(.can-upload) label.btn.primary { display: none; }
+.dlg { border: 1px solid var(--line); padding: 22px 24px; width: min(560px, calc(100% - 32px)); box-shadow: 0 16px 48px rgba(0,0,0,.18); }
+.dlg::backdrop { background: rgba(0,0,0,.35); }
+.dlg h3 { margin: 0 0 4px; font-size: 18px; letter-spacing: -0.02em; }
+.dlg-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.user-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line-soft); font-size: 14px; }
+.user-row > div { flex: 1; min-width: 0; }
+.user-row span { color: var(--ink-3); font-size: 12.5px; }
+.user-row em { font-style: normal; font-size: 12.5px; color: var(--ink-3); }
+.user-row em.pending { color: #b3261e; font-weight: 650; }
+.user-row .btn { height: 30px; padding: 0 10px; font-size: 13px; }

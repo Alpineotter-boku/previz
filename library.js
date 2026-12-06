@@ -6,7 +6,7 @@ import * as api from './api.js';
 const $ = (id) => document.getElementById(id);
 const box = $('scenes');
 let scenes = [];
-let server = { backend: 'local', write: true };
+let server = { backend: 'local', write: false, user: null };
 const jobs = new Map();          // temp id -> { name, size, step, frac }
 let layout = localStorage.getItem('previz:layout') || 'grid';
 let pollT = 0;
@@ -38,7 +38,7 @@ function card(s) {
   const tag = ready ? 'a' : 'div';
   const href = ready ? ` href="${viewerLink(s.id)}"` : '';
   const sub = ready ? `${fmtCount(s.splats)} 스플랫 · ${fmtSize(s.light_size)} · ${fmtDate(s.created)}` : `${fmtSize(s.source_size)} · ${fmtDate(s.created)}`;
-  const menu = s.temp || !server.write && server.backend === 'cloud' && !api.getKey() ? '<span></span>' : '<button class="more" title="더 보기" aria-label="더 보기">⋯</button>';
+  const menu = s.temp || !canManage(s) ? '<span></span>' : '<button class="more" title="더 보기" aria-label="더 보기">⋯</button>';
   return `<${tag} class="card" data-id="${esc(s.id)}"${href}>
     <div class="thumb">${s.thumb ? `<img src="${esc(api.url(s.thumb))}" alt="" loading="lazy">` : ''}${ready ? `<span class="badge">${fmtCount(s.splats)}</span>` : ''}${stateHtml(s)}</div>
     <div class="meta"><h3 title="${esc(s.name)}">${esc(s.name)}</h3><p class="sub">${sub}</p></div>
@@ -73,25 +73,79 @@ async function refresh() {
   if (scenes.some((s) => s.status === 'queued' || s.status === 'converting')) pollT = setTimeout(refresh, 1000);
 }
 
-// ------------------------------------------------------------------ permission (online: upload key)
+// ------------------------------------------------------------------ accounts: approved people only; the guest looks
+const me = () => server.user;
+/** rename / delete: who uploaded it (scenes from before accounts: the admin), or the admin */
+const canManage = (s) => server.write && (me().admin || (s.owner || 'admin') === me().id);
 async function checkServer() {
-  try { server = await api.info(); } catch (e) { server = { backend: '?', write: false }; }
+  try { server = await api.info(); } catch (e) { server = { backend: '?', write: false, user: null }; }
   $('where').textContent = server.backend === 'cloud' ? '온라인 라이브러리' : server.backend === 'local' ? '이 컴퓨터의 라이브러리' : '서버에 연결할 수 없음';
-  $('keyBtn').hidden = server.backend !== 'cloud';
-  $('keyBtn').textContent = server.write ? '업로드 키 지우기' : '업로드 키 입력';
+  const u = me();
+  $('authBox').hidden = !!u; $('libMain').hidden = !u;
+  document.body.classList.toggle('can-upload', !!server.write);
+  $('who').innerHTML = !u ? '' : `<b class="who-name">${esc(u.name)}${u.role ? ` · ${esc(u.role)}` : ''}</b>`
+    + (u.admin ? '<button class="linkbtn" data-a="users">회원 관리</button>' : '')
+    + (u.guest ? '' : '<button class="linkbtn" data-a="pw">비밀번호 바꾸기</button>')
+    + '<button class="linkbtn" data-a="logout">로그아웃</button>';
 }
-async function ensureWrite() {
-  if (server.write) return true;
-  const k = prompt('업로드 키를 입력하세요 (올리기·이름 바꾸기·삭제에 필요)');
-  if (!k) return false;
-  api.setKey(k.trim());
-  await checkServer();
-  if (!server.write) { api.setKey(''); await checkServer(); toast('업로드 키가 맞지 않습니다'); return false; }
-  render();
-  return true;
+function ensureWrite() {
+  if (!server.write) toast('손님 계정은 둘러보기만 할 수 있습니다');
+  return server.write;
 }
-$('keyBtn').addEventListener('click', async () => {
-  if (server.write) { api.setKey(''); await checkServer(); render(); toast('이 브라우저에서 업로드 키를 지웠습니다'); } else await ensureWrite();
+$('who').addEventListener('click', async (e) => {
+  const a = e.target.dataset.a;
+  if (a === 'logout') { api.logout(); location.reload(); }
+  if (a === 'pw') { $('pwForm').reset(); $('pwDlg').showModal(); }
+  if (a === 'users') { await renderUsers(); $('usersDlg').showModal(); }
+});
+for (const b of document.querySelectorAll('.auth-tabs button')) {
+  b.addEventListener('click', () => {
+    for (const x of document.querySelectorAll('.auth-tabs button')) x.setAttribute('aria-pressed', x === b);
+    $('loginForm').hidden = b.dataset.tab !== 'login'; $('signupForm').hidden = b.dataset.tab !== 'signup';
+  });
+}
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try { await api.login(f.get('id').trim().toLowerCase(), f.get('password')); } catch (err) { toast(err.message); return; }
+  const after = sessionStorage.getItem('previz:after');           // came from a viewer link that needed a login
+  if (after) { sessionStorage.removeItem('previz:after'); location.href = after; return; }
+  await checkServer(); setLayout(layout); refresh();
+});
+$('signupForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  if (f.password !== f.password2) { toast('비밀번호 확인이 맞지 않습니다'); return; }
+  try { await api.signup({ ...f, id: f.id.trim().toLowerCase() }); } catch (err) { toast(err.message); return; }
+  e.target.reset();
+  document.querySelector('.auth-tabs [data-tab=login]').click();
+  toast('가입 신청을 보냈습니다. 관리자가 승인하면 로그인할 수 있습니다');
+});
+$('pwForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  if (f.new !== f.new2) { toast('새 비밀번호 확인이 맞지 않습니다'); return; }
+  try { await api.changePassword(f.old, f.new); $('pwDlg').close(); toast('비밀번호를 바꿨습니다'); } catch (err) { toast(err.message); }
+});
+$('pwForm').querySelector('[data-close]').addEventListener('click', () => $('pwDlg').close());
+async function renderUsers() {
+  let list = [];
+  try { list = await api.users(); } catch (err) { toast(err.message); }
+  $('usersList').innerHTML = list.map((u) => `<div class="user-row" data-id="${esc(u.id)}">
+    <div><b>${esc(u.name)}</b> <span>${esc(u.id)}${u.role ? ` · ${esc(u.role)}` : ''}${u.project ? ` · ${esc(u.project)}` : ''}</span></div>
+    ${u.admin ? '<em>관리자</em>' : u.guest ? '<em>손님</em>' : u.status === 'pending'
+      ? '<em class="pending">승인 대기</em><button type="button" class="btn primary" data-s="ok">승인</button><button type="button" class="btn" data-s="del">거절</button>'
+      : '<em>승인됨</em><button type="button" class="btn" data-s="pending">보류</button><button type="button" class="btn" data-s="del">삭제</button>'}</div>`).join('') || '<p>계정이 없습니다</p>';
+}
+$('usersList').addEventListener('click', async (e) => {
+  const s = e.target.dataset.s, row = e.target.closest('.user-row');
+  if (!s || !row) return;
+  const uid = row.dataset.id;
+  try {
+    if (s === 'del') { if (!confirm(`'${uid}' 계정을 지울까요? (그 사람의 설계는 남습니다)`)) return; await api.removeUser(uid); }
+    else await api.setUserStatus(uid, s);
+  } catch (err) { toast(err.message); }
+  renderUsers();
 });
 
 // ------------------------------------------------------------------ add a PLY: convert here, send the converted files
@@ -199,5 +253,4 @@ function toast(text) {
 $('asGrid').addEventListener('click', () => setLayout('grid'));
 $('asList').addEventListener('click', () => setLayout('list'));
 await checkServer();
-setLayout(layout);
-refresh();
+if (me()) { setLayout(layout); refresh(); }
