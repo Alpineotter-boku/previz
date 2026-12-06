@@ -2,15 +2,17 @@
 // level like superspl.at (LOD), with its controls, settings and VR. On top of it:
 //  - a camera mode that works like a director's viewfinder (Cadrage, Artemis): pick an aspect ratio and a lens,
 //    the screen shows exactly that frame
+//  - saved camera angles with their camera markers (shots.js), the sun path (sun.js)
 //  - the scene name, back to the library, and (with the upload key) "this view as cover and start view"
 import { createViewer } from './vendor/pc/viewer.js';
 import { defaultSettings } from './vendor/pc/settings.js';
 import * as api from './api.js';
 import { createSun } from './sun.js';
+import { createShots } from './shots.js';
 
 const $ = (id) => document.getElementById(id);
 const id = new URLSearchParams(location.search).get('id');
-let meta = null, viewer = null, camEntity = null, canWrite = false, sun = null;
+let meta = null, viewer = null, camEntity = null, canWrite = false, sun = null, shots = null;
 
 // ================================================================= small helpers
 const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n || 0));
@@ -48,6 +50,7 @@ async function openScene() {
     lang: 'ko',
   });
   window.__viewer = viewer;
+  viewer.events.on('picker:ready', (pk) => { viewer.picker = pk; });   // not on the handle: shots.js picks the floor with it
   mountOverlays();
   viewer.events.on('loaded:changed', (loaded) => {
     if (!loaded) return;
@@ -55,6 +58,7 @@ async function openScene() {
     // runs after the viewer has placed the camera each frame: camera mode sets the lens and the frame's offset
     viewer.app.on('update', applyLens);
     if (sun) viewer.app.on('update', sun.draw);                    // after the lens: draws with this frame's camera
+    if (shots) viewer.app.on('update', shots.draw);
     window.__viewerReady = true;
     if (meta.thumb_auto && canWrite) autoCover();
   });
@@ -82,6 +86,12 @@ function mountOverlays() {
     getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite,
   });
   window.__sun = sun;
+  shots = createShots({
+    root, ui, bar: group, meta, id, api, toast,
+    getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite,
+    cam: { state: camState, enter: enterCam, layout: layoutCam, frameRect: () => frameRect, grabCanvas: grab, currentView, flash },
+  });
+  window.__shots = shots;
 }
 
 // ================================================================= camera mode (viewfinder)
@@ -94,6 +104,8 @@ const camState = Object.assign({ on: false, aspect: '2.39', lens: 35 }, JSON.par
 camState.on = false;
 const saveCamState = () => localStorage.setItem('previz:cam', JSON.stringify({ aspect: camState.aspect, lens: camState.lens }));
 const lens = { fov: 0, ox: 0, oy: 0 };          // vertical fov of the whole view, and the lens axis offset (clip space)
+let frameRect = null;                            // the frame on screen (CSS px in the viewer) and the viewer's size
+const SHOTS_W = 232;                             // the shot list on the right (viewer.css .shots), kept clear of the frame
 
 function buildStrips() {
   $('aspects').innerHTML = ASPECTS.map(([v, l]) => `<button data-a="${v}">${l}</button>`).join('');
@@ -119,9 +131,12 @@ function layoutCam() {
     // the frame fills the space between the title / lens label (top) and the aspect + lens strips (bottom)
     top = 100; bottom = H - ($('aspects').getBoundingClientRect().top - box.top) + 12; mx = Math.max(20, W * 0.03);
   }
-  const availW = W - 2 * mx, availH = Math.max(80, H - top - bottom);
+  // right of the frame: the shutter (viewer.css .shutter), and the shot list when it is open
+  const rp = compact ? 0 : 84 + (document.body.classList.contains('shots-open') ? SHOTS_W : 0);
+  const availW = W - 2 * mx - rp, availH = Math.max(80, H - top - bottom);
   const fw = Math.min(availW, availH * a), fh = fw / a;
-  const x = (W - fw) / 2, y = top + (availH - fh) / 2;
+  const x = (W - rp - fw) / 2, y = top + (availH - fh) / 2;
+  frameRect = { x, y, w: fw, h: fh, W, H };
   Object.assign($('frame').style, { left: `${x}px`, top: `${y}px`, width: `${fw}px`, height: `${fh}px` });
   // the lens's horizontal angle spans exactly the frame's width, its axis through the frame's centre
   const hf = 2 * Math.atan(SENSOR_W / (2 * camState.lens));
@@ -174,13 +189,15 @@ function stepLens(d) {
 
 // ================================================================= cover image + start view
 async function grab(w, h) {
-  // the viewer renders one frame offscreen at this size (supersampled)
+  // the viewer renders one frame offscreen at this size (supersampled), with this frame's lens
   const r = await viewer.captureFrame({ width: w, height: h });
   const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
   const c = document.createElement('canvas'); c.width = r.width; c.height = r.height;
   c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer, 0, r.width * r.height * 4), r.width, r.height), 0, 0);
-  return new Promise((res) => c.toBlob(res, 'image/jpeg', 0.86));
+  return c;
 }
+const jpeg = (c) => new Promise((res) => c.toBlob(res, 'image/jpeg', 0.86));
+function flash() { const f = $('frame'); f.classList.remove('flash'); void f.offsetWidth; f.classList.add('flash'); }
 
 function currentView() {
   const p = camEntity.getPosition(), f = camEntity.forward, mv = meta.view || {};
@@ -193,7 +210,7 @@ function currentView() {
 async function saveCover({ auto = false } = {}) {
   if (!camEntity) return;
   try {
-    const blob = await grab(640, 360);
+    const blob = await jpeg(await grab(640, 360));
     await api.putThumb(id, blob, auto);
     if (auto) { meta.thumb_auto = false; return; }
     meta.view = (await api.update(id, { view: currentView() })).view || meta.view;
@@ -219,7 +236,8 @@ window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return;
   // ours first (capture), so the viewer does not also act on them
   if (e.code === 'KeyC') { toggleCam(); e.stopImmediatePropagation(); }
-  else if (e.code === 'Escape' && camState.on) { exitCam(); e.stopImmediatePropagation(); }
+  else if (e.code === 'Enter' && camState.on && shots) { shots.snap(); e.preventDefault(); e.stopImmediatePropagation(); }
+  else if (e.code === 'Escape' && camState.on && !shots?.picking && !document.pointerLockElement) { exitCam(); e.stopImmediatePropagation(); }
   else if (camState.on && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
     stepLens(e.code === 'ArrowRight' ? 1 : -1); e.preventDefault(); e.stopImmediatePropagation();
   }
@@ -228,6 +246,6 @@ window.addEventListener('resize', () => { if (camState.on) requestAnimationFrame
 document.addEventListener('fullscreenchange', () => { if (camState.on) requestAnimationFrame(layoutCam); });
 
 buildStrips();
-api.info().then((i) => { canWrite = !!i.write; if ($('coverBtn')) $('coverBtn').hidden = !canWrite; }).catch(() => {});
+api.info().then((i) => { canWrite = !!i.write; if ($('coverBtn')) $('coverBtn').hidden = !canWrite; shots?.refresh(); }).catch(() => {});
 openScene().catch((e) => { console.error(e); message(`열 수 없습니다: ${e && e.message ? e.message : e}`, true); });
 window.__cam = { enter: enterCam, exit: exitCam, state: camState, layout: layoutCam, lens };

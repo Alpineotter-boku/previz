@@ -9,7 +9,8 @@ streamed LOD format and sends those files one by one; this server only stores.
 Library on disk: library/<id>/
   scene/         lod-meta.json + <level>_<n>/ folders of SOG files: what the viewer streams
   thumb.jpg      cover image
-  meta.json      name, sizes, splat counts, status, start view
+  meta.json      name, sizes, splat counts, status, start view, shots (saved camera angles), ground
+  shots/<sid>.jpg  one saved camera angle (frame + info bar)
   scene.splat    scenes from the first version (a single light file; the viewer asks for a new upload)
 Deleting moves a scene to library/_trash (not erased).
 """
@@ -79,6 +80,7 @@ def valid_id(sid):
 
 # a scene's own files: lod-meta.json and <level>_<n>/<name>.webp|json, nothing else
 SCENE_FILE = re.compile(r"^(lod-meta.json|[0-9]{1,3}_[0-9]{1,6}/[a-z0-9_]{1,40}.(webp|json))$", re.I)
+SHOT_ID = re.compile(r"^[a-z0-9]{4,12}$")
 
 
 def tidy_on_start():
@@ -142,7 +144,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self._json({"error": "없는 장면"}, 404)
         if parts[:1] == ["files"] and len(parts) >= 3 and valid_id(parts[1]):
             rest = "/".join(parts[2:])
-            if rest in ("scene.splat", "thumb.jpg") or (parts[2] == "scene" and SCENE_FILE.match("/".join(parts[3:]))):
+            shot = len(parts) == 4 and parts[2] == "shots" and parts[3].endswith(".jpg") and SHOT_ID.match(parts[3][:-4])
+            if rest in ("scene.splat", "thumb.jpg") or shot or (parts[2] == "scene" and SCENE_FILE.match("/".join(parts[3:]))):
                 self.path = f"/library/{parts[1]}/{rest}"
                 return super().do_GET()
             return self.send_error(404)
@@ -255,6 +258,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             os.replace(os.path.join(d, "scene.splat.tmp"), os.path.join(d, "scene.splat"))
             size = os.path.getsize(os.path.join(d, "scene.splat"))
             return self._json(public(write_meta(sid, status="ready", light_size=size)))
+        if len(parts) == 5 and parts[3] == "shots" and SHOT_ID.match(parts[4]):
+            body = self._body(8 << 20)
+            if not body.startswith(b"\xff\xd8"):
+                return self._json({"error": "JPEG가 아닙니다"}, 400)
+            os.makedirs(os.path.join(LIB, sid, "shots"), exist_ok=True)
+            with open(os.path.join(LIB, sid, "shots", parts[4] + ".jpg"), "wb") as f:
+                f.write(body)
+            return self._json({"ok": True})
         if len(parts) == 4 and parts[3] == "thumb":
             body = self._body(8 << 20)
             if not body.startswith(b"\xff\xd8"):
@@ -284,6 +295,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             g = clean_geo(req["geo"])
             if g:
                 changes["geo"] = g
+        if isinstance(req.get("ground"), dict):
+            g = clean_ground(req["ground"])
+            if g:
+                changes["ground"] = g
+        if isinstance(req.get("shots"), list):
+            changes["shots"] = [s for s in map(clean_shot, req["shots"][:200]) if s]
+            keep = {s["id"] + ".jpg" for s in changes["shots"]}
+            d = os.path.join(LIB, sid, "shots")
+            for name in os.listdir(d) if os.path.isdir(d) else []:
+                if name not in keep:                               # the image of a shot that was deleted
+                    os.remove(os.path.join(d, name))
         return self._json(public(write_meta(sid, **changes)))
 
     def do_DELETE(self):
@@ -316,6 +338,42 @@ def clean_geo(g):
     if isinstance(g.get("source"), str):
         out["source"] = g["source"][:60]
     return out
+
+
+def vec3(v):
+    if not isinstance(v, list) or len(v) != 3:
+        return None
+    try:
+        out = [round(float(x), 4) for x in v]
+    except (TypeError, ValueError):
+        return None
+    return out if all(abs(x) < 1e7 for x in out) else None
+
+
+def clean_shot(s):
+    """A saved camera angle: its number, where the camera is and looks (eye / target), lens mm, aspect, image version."""
+    if not isinstance(s, dict) or not isinstance(s.get("id"), str) or not SHOT_ID.match(s["id"]):
+        return None
+    eye, target = vec3(s.get("eye")), vec3(s.get("target"))
+    try:
+        n, lens, v = int(s.get("n")), float(s.get("lens")), int(s.get("v") or 0)
+    except (TypeError, ValueError):
+        return None
+    aspect = str(s.get("aspect") or "")
+    if not eye or not target or not (1 <= n <= 9999) or not (1 <= lens <= 2000) or not re.fullmatch(r"[0-9.]{1,8}", aspect):
+        return None
+    return {"id": s["id"], "n": n, "eye": eye, "target": target, "lens": lens, "aspect": aspect, "v": v}
+
+
+def clean_ground(g):
+    """Height reference for camera heights: the floor's y in the scene, and metres per scene unit."""
+    try:
+        y, scale = float(g.get("y")), float(g.get("scale") or 1)
+    except (TypeError, ValueError):
+        return None
+    if not (abs(y) < 1e7 and 1e-6 < scale < 1e6):
+        return None
+    return {"y": round(y, 4), "scale": scale, "scale_set": bool(g.get("scale_set"))}
 
 
 INFO_KEYS = {"splats_source", "splats", "sh_degree", "up", "view", "light_size", "convert_secs", "source_size",

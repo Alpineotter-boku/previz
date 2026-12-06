@@ -7,6 +7,7 @@
 //
 // R2 layout: scenes/<id>/meta.json · scenes/<id>/thumb.jpg · scenes/<id>/scene/... (SuperSplat's streamed LOD format:
 // lod-meta.json + <level>_<n>/*.webp|json, each file well under the 100 MB a Worker request may carry)
+// scenes/<id>/shots/<sid>.jpg: saved camera angles (their numbers, poses and lenses are in meta.shots).
 // Scenes from the first version have one scenes/<id>/scene.splat, uploaded in pieces (R2 multipart upload).
 
 const PART_SIZE = 50 * 1024 * 1024;
@@ -15,6 +16,7 @@ const INFO_KEYS = ['splats_source', 'splats', 'sh_degree', 'up', 'view', 'light_
   'format', 'lod_counts', 'files', 'gpu'];
 // a scene's own files: lod-meta.json and <level>_<n>/<name>.webp|json, nothing else
 const SCENE_FILE = /^(lod-meta\.json|[0-9]{1,3}_[0-9]{1,6}\/[a-z0-9_]{1,40}\.(webp|json))$/i;
+const SHOT_ID = /^[a-z0-9]{4,12}$/;
 const TYPES = { webp: 'image/webp', json: 'application/json' };
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -98,7 +100,7 @@ async function handle(req, env) {
   }
   const rest = p.slice(2).join('/');
   if ((m === 'GET' || m === 'HEAD') && p[0] === 'files' && validId(p[1])
-      && (rest === 'scene.splat' || rest === 'thumb.jpg' || (p[2] === 'scene' && SCENE_FILE.test(p.slice(3).join('/'))))) {
+      && (rest === 'scene.splat' || rest === 'thumb.jpg' || (p.length === 4 && p[2] === 'shots' && /^[a-z0-9]{4,12}\.jpg$/.test(p[3])) || (p[2] === 'scene' && SCENE_FILE.test(p.slice(3).join('/'))))) {
     const o = await env.BUCKET.get(`scenes/${p[1]}/${rest}`);
     if (!o) return new Response('not found', { status: 404, headers: CORS });
     const h = new Headers(CORS);
@@ -166,6 +168,13 @@ async function handle(req, env) {
     const obj = await mp.complete(parts);
     return json(pub(await writeMeta(env, id, { status: 'ready', upload: null, light_size: obj.size })));
   }
+  if (m === 'POST' && p.length === 5 && p[3] === 'shots' && SHOT_ID.test(p[4])) {
+    const buf = await req.arrayBuffer();
+    const b = new Uint8Array(buf);
+    if (b.length > 8 << 20 || b[0] !== 0xff || b[1] !== 0xd8) return fail('JPEG가 아닙니다', 400);
+    await env.BUCKET.put(`scenes/${id}/shots/${p[4]}.jpg`, buf, { httpMetadata: { contentType: 'image/jpeg' } });
+    return json({ ok: true });
+  }
   if (m === 'POST' && p.length === 4 && p[3] === 'thumb') {
     const buf = await req.arrayBuffer();
     const b = new Uint8Array(buf);
@@ -188,6 +197,16 @@ async function handle(req, env) {
       const g = cleanGeo(body.geo);
       if (g) changes.geo = g;
     }
+    if (body.ground && typeof body.ground === 'object') {
+      const g = cleanGround(body.ground);
+      if (g) changes.ground = g;
+    }
+    if (Array.isArray(body.shots)) {
+      changes.shots = body.shots.slice(0, 200).map(cleanShot).filter(Boolean);
+      const keep = new Set(changes.shots.map((s) => `scenes/${id}/shots/${s.id}.jpg`));
+      const gone = (await listAll(env, `scenes/${id}/shots/`)).map((o) => o.key).filter((k) => !keep.has(k));
+      if (gone.length) await env.BUCKET.delete(gone);               // images of shots that were deleted
+    }
     return json(pub(await writeMeta(env, id, changes)));
   }
   if (m === 'DELETE' && p.length === 3) {
@@ -209,6 +228,24 @@ function cleanGeo(g) {
   if (typeof g.time === 'string' && /^\d{2}:\d{2}$/.test(g.time)) out.time = g.time;
   if (typeof g.source === 'string') out.source = g.source.slice(0, 60);
   return out;
+}
+
+const vec3 = (v) => (Array.isArray(v) && v.length === 3 && v.every((x) => Number.isFinite(+x) && Math.abs(+x) < 1e7) ? v.map((x) => Math.round(+x * 1e4) / 1e4) : null);
+
+/** A saved camera angle: its number, where the camera is and looks (eye / target), lens mm, aspect, image version */
+function cleanShot(s) {
+  if (!s || typeof s.id !== 'string' || !SHOT_ID.test(s.id)) return null;
+  const eye = vec3(s.eye), target = vec3(s.target), n = Math.trunc(+s.n), lens = +s.lens, v = Math.trunc(+s.v || 0);
+  const aspect = String(s.aspect || '');
+  if (!eye || !target || !(n >= 1 && n <= 9999) || !(lens >= 1 && lens <= 2000) || !/^[0-9.]{1,8}$/.test(aspect)) return null;
+  return { id: s.id, n, eye, target, lens, aspect, v };
+}
+
+/** Height reference for camera heights: the floor's y in the scene, and metres per scene unit */
+function cleanGround(g) {
+  const y = +g.y, scale = +(g.scale || 1);
+  if (!Number.isFinite(y) || Math.abs(y) >= 1e7 || !(scale > 1e-6 && scale < 1e6)) return null;
+  return { y: Math.round(y * 1e4) / 1e4, scale, scale_set: !!g.scale_set };
 }
 
 export default {

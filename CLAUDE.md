@@ -15,6 +15,7 @@ Talk to the owner in Korean; keep UI text Korean.
 | index.html · library.js · style.css | library page: list, upload, rename, delete |
 | vendor/st/convert-lod.js (from tools/convert-lod.src.js) | PLY → SuperSplat LOD + SOG, **in the browser** (Web Worker, WebGPU decimation). Only the converted files are uploaded |
 | viewer.html · viewer.js · viewer.css | the SuperSplat viewer (`@playcanvas/supersplat-viewer`, PlayCanvas) + our camera mode, cover save, sun button |
+| shots.js | saved camera angles ("컷"): shutter in camera mode, numbered pictures with an info bar, list on the right, camera markers with height above the floor |
 | sun.js · geo.js | sun path overlay; GPS from original video/photo (read locally, never uploaded); NOAA sun position |
 | api.js · config.js | one API for both backends; config picks local (`''` on localhost) or the Worker |
 | server.py | local backend on http://localhost:8090 (`library/` folder, gitignored) |
@@ -22,7 +23,9 @@ Talk to the owner in Korean; keep UI text Korean.
 | tools/build.mjs | rebuilds vendor/ from `_deps/node_modules` (gitignored) |
 
 Scene meta (meta.json): name, splats, lod_counts, light_size, view {eye, target} (start view), thumb,
-format 'lod', geo {lat, lon, north, north_set, date, time, source}.
+format 'lod', geo {lat, lon, north, north_set, date, time, source},
+shots [{id, n, eye, target, lens, aspect, v}] (pictures in shots/<id>.jpg; images of shots dropped from the list are deleted),
+ground {y, scale (m per scene unit), scale_set}: the floor is one click, the scale two clicks on a known length.
 
 ## Run on a new computer
 
@@ -54,6 +57,9 @@ python server.py            # any Python 3, no packages; then http://localhost:8
 - Files are CRLF in the working copy (core.autocrlf), except worker/worker.js (LF). In node edit scripts normalise `\r\n` first.
   Writing regexes through a bash heredoc + JS template literal eats backslashes (`\d` → `d`): use the Edit tool for those lines.
 - Node's `fs.openAsBlob` reports wrong sizes for files over 8 GB; in tests read with `fs.readSync` instead.
+- The viewer's handle (createViewer) has no picker or "fly to pose": the picker comes from the `picker:ready` event,
+  and shots.js flies to a shot by lending `viewer.annotations` a one-off annotation (shortcut, see the comment there).
+- WASD puts the viewer in fly mode with pointer lock: clicks go to the canvas until Esc.
 - Never modify the owner's original PLY / video files; tests use hard links under `_test/` (gitignored).
 
 ## Where things stand (2026-12-04)

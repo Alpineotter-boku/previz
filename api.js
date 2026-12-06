@@ -6,7 +6,9 @@
 //   PUT    /api/scenes/<id>/files/<path>   one file of the scene: lod-meta.json or <level>_<n>/<name>.webp|json
 //   POST   /api/scenes/<id>/complete       { files: [path, ...] }     -> status 'ready'
 //   POST   /api/scenes/<id>/thumb          JPEG  (?auto=1: the viewer's first render; kept only if no cover was chosen)
-//   POST   /api/scenes/<id>                { name } rename, { view: { eye, target } } start view
+//   POST   /api/scenes/<id>/shots/<sid>    JPEG of a saved camera angle
+//   POST   /api/scenes/<id>                { name } rename, { view: { eye, target } } start view, { geo }, { ground: { y, scale } },
+//                                          { shots: [{ id, n, eye, target, lens, aspect, v }] } (images of shots left out are deleted)
 //   DELETE /api/scenes/<id>
 //   GET    /files/<id>/scene/<path> · /files/<id>/thumb.jpg    (scene.splat: scenes from the first version)
 // Writes need the upload key (header X-Previz-Key) online; locally anything goes.
@@ -46,7 +48,9 @@ export const list = () => call('GET', 'api/scenes');
 export const get = (id) => call('GET', `api/scenes/${encodeURIComponent(id)}`);
 export const update = (id, changes) => call('POST', `api/scenes/${encodeURIComponent(id)}`, changes);
 export const remove = (id) => call('DELETE', `api/scenes/${encodeURIComponent(id)}`);
-export const putThumb = (id, blob, auto = false) => call('POST', `api/scenes/${encodeURIComponent(id)}/thumb${auto ? '?auto=1' : ''}`, blob, { type: 'image/jpeg' });
+export const putShot = (id, sid, blob) => call('POST', `api/scenes/${encodeURIComponent(id)}/shots/${sid}`, blob, { type: 'image/jpeg' });
+export const shotUrl = (id, s) => url(`files/${encodeURIComponent(id)}/shots/${s.id}.jpg?v=${s.v}`);
+export const putThumb =(id, blob, auto = false) => call('POST', `api/scenes/${encodeURIComponent(id)}/thumb${auto ? '?auto=1' : ''}`, blob, { type: 'image/jpeg' });
 
 /**
  * Store a converted scene: create it, send its files (a few at a time, each retried), add the cover, finish.
