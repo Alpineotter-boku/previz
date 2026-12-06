@@ -86,12 +86,15 @@ python server.py            # any Python 3, no packages; then http://localhost:8
 - WASD puts the viewer in fly mode with pointer lock: clicks go to the canvas until Esc.
 - Never modify the owner's original PLY / video files; tests use hard links under `_test/` (gitignored).
 
-## Where things stand (2026-12-04)
+## Where things stand (2026-12-06)
 
 Done and live:
 - PlayCanvas switch (LOD/SOG streaming); Gangnam 8.7M splats: 2 GB PLY → 203 MB, converted in ~2 min, ~48 fps on Intel Xe.
 - Camera mode: 7 aspects, 14–200 mm (Super 35); landscape phones get side strips.
 - Sun path: Insta360 .insv GPS works (Seoul Forest 024/025/026 have GPS, 023 has none); north set by hand.
+- Shots (컷) with overwrite, plan view (top only; side / quarter views removed for now), set design (cameras, people m/f + blocking,
+  notes), undo, eye-button list of what is drawn, field map.
+- Accounts + per-account designs with sharing (2026-12-06), checked online by the owner: ADMIN_PASSWORD secret set, Worker deployed.
 
 Not yet checked:
 - Phone video (.mov/.mp4 ISO 6709) and photo (EXIF) GPS reading with real files.
@@ -99,6 +102,9 @@ Not yet checked:
 - The online library may still hold an old-format (.splat) scene that the new viewer can't open; re-upload its PLY.
 
 Ideas / next:
+- Sign-up notification to the owner (owner still deciding): email through Resend (free, API key as a Worker secret; the owner's
+  address also as a secret, never in the repo) or a Telegram bot. SMS needs a paid Korean sender + registered number: not advised.
+- Two editors on one design overwrite each other (whole lists saved); merge per item if it bites.
 - VR: the SuperSplat viewer has WebXR (`viewer.startXR`); try on a Quest browser first, Unity only if needed.
 - Automatic north: match the Insta360 GPS track (thousands of fixes) with the capture's camera path.
 - The browser uses the Intel GPU on the owner's laptop; Windows graphics setting → browser "high performance" uses the RTX.
