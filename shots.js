@@ -31,6 +31,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   let shots = Array.isArray(meta.shots) ? meta.shots.slice() : [];
   let ground = meta.ground || null;
   let open = false, active = null, editing = null, busy = false, picking = null, firstPoint = null, lastKey = '';
+  let entered = null;                  // the shot last opened from the list: the shutter offers to overwrite it
 
   // ---------------------------------------------------------------- DOM
   const canvas = document.createElement('canvas');
@@ -153,13 +154,27 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     if (!canWrite()) { toast('라이브러리에서 업로드 키를 입력해야 컷을 저장할 수 있습니다'); return; }
     busy = true;
     shutter.classList.add('busy');
-    cam.flash();
     try {
+      const old = shots.find((x) => x.id === entered);
+      if (old) {
+        const choice = await ask(`컷 ${esc(old.n)}을(를) 지금 앵글로 덮어쓸까요?`, [['over', '덮어쓰기'], ['new', '새 컷으로 저장'], ['cancel', '취소']]);
+        if (choice === 'cancel') return;
+        if (choice === 'over') {
+          cam.flash();
+          const pose = { ...cam.currentView(), lens: cam.state.lens, aspect: cam.state.aspect };
+          await api.putShot(id, old.id, await picture({ ...old, ...pose }));
+          update(old.id, { ...pose, v: Date.now() }, { picture: false });
+          active = old.id; renderList();
+          toast(`컷 ${old.n}을(를) 덮어썼습니다`);
+          return;
+        }
+      }
+      cam.flash();
       const next = shots.reduce((m, x) => Math.max(m, parseInt(x.n, 10) || 0), 0) + 1;
       const s = { id: uid(), n: String(next), color: COLORS[(next - 1) % COLORS.length], ...cam.currentView(), lens: cam.state.lens, aspect: cam.state.aspect, v: Date.now() };
       await api.putShot(id, s.id, await picture(s));
       await saveList([...shots, s]);
-      active = s.id; renderList();
+      active = s.id; entered = null; renderList();
       if (!open) setOpen(true);
       toast(`컷 ${s.n} 저장했습니다`);
     } catch (e) {
@@ -254,9 +269,23 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   }
 
   // ---------------------------------------------------------------- go to / delete / download / map
+  /** A small question over the scene with a few answers (the first is the default). */
+  function ask(html, choices) {
+    return new Promise((res) => {
+      const d = document.createElement('div');
+      d.className = 'pv-ask';
+      d.innerHTML = `<p>${html}</p><div>${choices.map(([k, t], i) => `<button data-k="${k}" class="${i ? '' : 'main'}">${t}</button>`).join('')}</div>`;
+      root.appendChild(d);
+      const done = (k) => { d.remove(); res(k); };
+      d.addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b) done(b.dataset.k); });
+      d.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') done('cancel'); });
+      d.querySelector('button').focus();
+    });
+  }
+
   function go(s) {
     const v = getViewer(); if (!v?.annotations) return;
-    active = s.id;
+    active = s.id; entered = s.id;
     cam.state.aspect = s.aspect; cam.state.lens = s.lens;
     if (cam.state.on) cam.layout(); else cam.enter();
     // shortcut: the viewer's handle has no "fly to this pose", so lend it a one-off annotation (its hotspots are built
@@ -365,7 +394,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
           g.beginPath(); g.ellipse(foot[0], foot[1], 7, 3, 0, 0, 7); g.stroke(); g.globalAlpha = 1;
           g.textAlign = 'left'; g.textBaseline = 'middle';
           const fl = Math.hypot(foot[0] - pe[0], foot[1] - pe[1]) > 30;   // seen from above the line is short: label beside the camera
-          text(height(e), fl ? (pe[0] + foot[0]) / 2 + 7 : pe[0] + 18, fl ? (pe[1] + foot[1]) / 2 : pe[1] + 14, font(11.5, 600), '#fff');
+          text(height(e), fl ? (pe[0] + foot[0]) / 2 + 8 : pe[0] + 20, fl ? (pe[1] + foot[1]) / 2 : pe[1] + 16, font(13.5, 650), '#fff');
         }
       }
       const ahead = proj([e[0] + f[0], e[1], e[2] + f[2]]);
@@ -386,10 +415,10 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
       }
       // the camera itself: a body in its colour with its label
       if (pe) {
-        g.font = font(12.5, 800);
-        const bw = Math.max(26, g.measureText(s.n).width + 12);
+        g.font = font(14.5, 800);
+        const bw = Math.max(30, g.measureText(s.n).width + 14);
         g.fillStyle = col; g.strokeStyle = on ? '#fff' : 'rgba(0,0,0,.55)'; g.lineWidth = on ? 2.5 : 1.2;
-        g.beginPath(); g.roundRect(pe[0] - bw / 2, pe[1] - 10, bw, 20, 4); g.fill(); g.stroke();
+        g.beginPath(); g.roundRect(pe[0] - bw / 2, pe[1] - 12, bw, 24, 5); g.fill(); g.stroke();
         g.textAlign = 'center'; g.textBaseline = 'middle';
         g.fillStyle = ink(col); g.fillText(String(s.n), pe[0], pe[1] + 0.5);
       }

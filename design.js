@@ -1,6 +1,6 @@
 // Set design in the plan view (평면): the director of photography places and edits cameras, people and their
 // blocking, and notes, seen from above. Tools down the left edge:
-//   선택     click a camera, person or note; a small panel opens next to it
+//   선택     click a camera: a small panel opens next to it. Click a person or note to drag it; double-click to edit it
 //            camera: 이동 (then drag it), 고정 (lock), 붐 ▲▼, 팬 ◀▶, 틸트 ▲▼, drag the dot at the tip to aim, 앵글 보기
 //            person: name, colour, height, which blocking point they stand at, 동선 추가 (click to add points), drag points
 //            note: text, colour, drag its points
@@ -9,7 +9,8 @@
 //   메모 · 화살표 · 자 · 영역   text at a point · drag an arrow · drag a ruler (shows metres) · click the corners of an area
 // Everything lies on the floor (ground.y, from "바닥 찍기") and is drawn in every view; people are also drawn into
 // shot pictures (drawPeople). Stored with the scene: meta.people [{ id, name, color, h, at, path }],
-// meta.notes [{ id, kind, color, text, pts }]. Esc cancels, Delete removes the selection, Enter finishes an area.
+// meta.notes [{ id, kind, color, text, pts }]. Esc cancels, Delete removes the selection, Enter finishes an area,
+// Ctrl+Z / Ctrl+Shift+Z undo / redo (people, notes, camera poses and locks; adding or deleting a camera is not undone).
 
 const COLORS = ['#ff5a5f', '#ffb020', '#3ecf8e', '#3fa7ff', '#a77bff', '#ff7ac6', '#2dd4cf', '#c6e04a'];
 const NOTE_COLORS = ['#ffffff', '#ffd54a', '#ff5a5f', '#3ecf8e', '#3fa7ff', '#a77bff'];
@@ -24,7 +25,8 @@ const r2 = (v) => Math.round(v * 1e4) / 1e4;
 export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam, canWrite, plan, shots }) {
   let people = Array.isArray(meta.people) ? meta.people : [];
   let notes = Array.isArray(meta.notes) ? meta.notes : [];
-  let tool = 'select', sel = null, moving = false, addingPath = false, drag = null, draft = null, hoverPt = null;
+  let tool = 'select', sel = null, editing = false, moving = false, addingPath = false, drag = null, draft = null, hoverPt = null;
+  let xBtns = [];                                    // the ✕ next to each ruler's label (screen points), for deleting it
   let lastKey = '', ver = 0, popKey = '';
 
   // ---------------------------------------------------------------- DOM
@@ -33,18 +35,18 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
   root.insertBefore(canvas, root.querySelector('.shots-canvas') || ui);
   const tools = document.createElement('div');
   tools.className = 'design-tools'; tools.hidden = true;
-  tools.innerHTML = TOOLS.map(([k, t]) => `<button data-tool="${k}">${t}</button>`).join('');
+  tools.innerHTML = TOOLS.map(([k, t]) => `<button data-tool="${k}">${t}</button>`).join('') + '<p>클릭: 옮기기<br>더블클릭: 수정<br>Ctrl+Z: 되돌리기</p>';
   root.appendChild(tools);
   const pop = document.createElement('div');
   pop.className = 'design-pop'; pop.hidden = true;
   root.appendChild(pop);
-  for (const t of ['keydown', 'keyup']) pop.addEventListener(t, (e) => e.stopPropagation());
+  for (const t of ['keydown', 'keyup']) pop.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'keydown' && e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
   tools.addEventListener('click', (e) => { const b = e.target.closest('[data-tool]'); if (b) setTool(b.dataset.tool); });
   pop.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b) act(b.dataset.act, b.dataset.v); });
   pop.addEventListener('change', (e) => {
     const t = e.target;
     if (t.name === 'name') editSel({ name: t.value.trim().slice(0, 40) });
-    else if (t.name === 'text') editSel({ text: t.value.slice(0, 120) });
+    else if (t.name === 'text') { editSel({ text: t.value.slice(0, 120) }); select(null); }   // named: done, the panel goes
     else if (t.name === 'color') editSel({ color: t.value });
   });
 
@@ -63,7 +65,8 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
 
   // ---------------------------------------------------------------- saving people and notes
   let saveT = 0, warned = false;
-  function save() {
+  function save() { persist(); checkpoint(); }
+  function persist() {
     changed();
     if (!canWrite()) { if (!warned) { warned = true; toast('업로드 키가 없어 이 화면에서만 보이고 저장되지 않습니다'); } return; }
     clearTimeout(saveT);
@@ -73,6 +76,33 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
       catch (e) { toast(`저장하지 못했습니다: ${e.message}`); }
     }, 500);
   }
+
+  // ---------------------------------------------------------------- undo / redo: snapshots after each change
+  const snap = () => JSON.stringify({ people, notes, shots: shots.list.map((x) => ({ id: x.id, eye: x.eye, target: x.target, locked: !!x.locked })) });
+  let hist = [snap()], hi = 0;
+  function checkpoint() {
+    const now = snap();
+    if (hist[hi] === now) return;
+    hist = hist.slice(0, hi + 1); hist.push(now);
+    if (hist.length > 100) hist.shift();
+    hi = hist.length - 1;
+  }
+  function restore(d) {
+    if (hi + d < 0 || hi + d >= hist.length) { toast(d < 0 ? '더 되돌릴 것이 없습니다' : '다시 할 것이 없습니다'); return; }
+    hi += d;
+    const st = JSON.parse(hist[hi]);
+    people = st.people; notes = st.notes;
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    for (const x of st.shots) {
+      const cur = shot(x.id);
+      if (cur && (!same(cur.eye, x.eye) || !same(cur.target, x.target) || !!cur.locked !== x.locked)) shots.update(x.id, { eye: x.eye, target: x.target, locked: x.locked });
+    }
+    select(null); persist();
+  }
+  window.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (e.code === 'KeyZ' || e.code === 'KeyY') { restore(e.code === 'KeyY' || e.shiftKey ? 1 : -1); e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
 
   // ---------------------------------------------------------------- screen helpers
   let proj = () => null;
@@ -112,6 +142,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
   /** what is under a screen point (top view) */
   function hit(x, y) {
     const p = [x, y];
+    for (const b of xBtns) if (near(p, b, 10)) return { kind: 'noteX', id: b.id };
     if (sel?.kind === 'shot') { const s = shot(sel.id); if (s && near(p, aimHandle(s), 11)) return { kind: 'aim', id: s.id }; }
     for (const s of [...shots.list].reverse()) if (near(p, proj(s.eye), 15)) return { kind: 'shot', id: s.id };
     for (const pp of [...people].reverse()) for (let i = pp.path.length - 1; i >= 0; i--) if (near(p, proj(pp.path[i]), 13)) return { kind: 'person', id: pp.id, idx: i };
@@ -125,7 +156,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     return null;
   }
   function select(s) {
-    sel = s; moving = false; addingPath = false; popKey = '';
+    sel = s; editing = false; moving = false; addingPath = false; popKey = '';
     shots.active = s && s.kind === 'shot' ? s.id : null;
     changed();
   }
@@ -134,7 +165,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
   function editShot(sid, f) {
     const s = shot(sid); if (!s) return;
     if (s.locked) { toast('고정된 카메라입니다. 고정을 풀고 바꾸세요'); return; }
-    shots.update(sid, f(s));
+    shots.update(sid, f(s)); checkpoint();
   }
   const vsub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
   const vadd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -151,7 +182,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
       const s = shot(sel.id); if (!s) return;
       const up = 0.1 / scale();
       if (a === 'move') { if (s.locked) toast('고정된 카메라입니다'); else moving = !moving; popKey = ''; changed(); }
-      else if (a === 'lock') { shots.update(s.id, { locked: !s.locked }, { picture: false }); moving = false; popKey = ''; }
+      else if (a === 'lock') { shots.update(s.id, { locked: !s.locked }, { picture: false }); checkpoint(); moving = false; popKey = ''; }
       else if (a === 'boomUp' || a === 'boomDown') editShot(s.id, (x) => { const d = a === 'boomUp' ? up : -up; return { eye: x.eye.map((c, i) => r2(i === 1 ? c + d : c)), target: x.target.map((c, i) => r2(i === 1 ? c + d : c)) }; });
       else if (a === 'panL' || a === 'panR') editShot(s.id, (x) => ({ target: vadd(x.eye, rotY(vsub(x.target, x.eye), (a === 'panR' ? 5 : -5) * RAD)).map(r2) }));
       else if (a === 'tiltUp' || a === 'tiltDown') editShot(s.id, (x) => { const d = vsub(x.target, x.eye), p = Math.max(-85 * RAD, Math.min(85 * RAD, pitchOf(d) + (a === 'tiltUp' ? 5 : -5) * RAD)); return { target: vadd(x.eye, withPitch(d, p)).map(r2) }; });
@@ -195,7 +226,15 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
       root.classList.toggle('pv-hover', tool === 'select' && !!hit(info.x, info.y));
       return false;
     }
-    if (type === 'dblclick') { if (draft?.kind === 'area') finishArea(); return true; }
+    if (type === 'dblclick') {
+      if (draft?.kind === 'area') { finishArea(); return true; }
+      const h = tool === 'select' && hit(info.x, info.y);
+      if (h && (h.kind === 'person' || h.kind === 'note')) {
+        select({ kind: h.kind, id: h.id }); editing = true; changed();
+        setTimeout(() => pop.querySelector('input:not([type=color])')?.focus(), 30);
+      }
+      return true;
+    }
     if (type === 'down') {
       if (!f) return false;
       const fy = plan.floorY, s1 = scale();
@@ -206,7 +245,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
       }
       if (tool === 'camera') {
         const u = plan.up, eye = [f[0], fy + 1.5 / s1, f[2]].map(r2);
-        shots.add({ eye, target: [eye[0] + u[0] * 3 / s1, eye[1], eye[2] + u[2] * 3 / s1].map(r2) }).then((s) => { if (s) select({ kind: 'shot', id: s.id }); });
+        shots.add({ eye, target: [eye[0] + u[0] * 3 / s1, eye[1], eye[2] + u[2] * 3 / s1].map(r2) }).then((s) => { if (s) { select({ kind: 'shot', id: s.id }); checkpoint(); } });
         setTool('select');
         return true;
       }
@@ -233,6 +272,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
       // select
       const h = hit(info.x, info.y);
       if (!h) { select(null); return false; }                       // empty floor: pan
+      if (h.kind === 'noteX') { notes = notes.filter((n) => n.id !== h.id); select(null); save(); return true; }
       if (h.kind === 'aim') { const s = shot(h.id); if (s.locked) { toast('고정된 카메라입니다'); return true; } drag = { what: 'aim', id: h.id }; return true; }
       if (h.kind === 'shot') {
         if (sel?.kind !== 'shot' || sel.id !== h.id) select({ kind: 'shot', id: h.id });
@@ -280,7 +320,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
           notes.push(n); save();
         }
         draft = null; changed();
-      } else if (d.moved && (d.what === 'shot' || d.what === 'aim')) shots.update(d.id, {});      // save, then render its picture again
+      } else if (d.moved && (d.what === 'shot' || d.what === 'aim')) { shots.update(d.id, {}); checkpoint(); }   // save, then render its picture again
       else if (d.moved) save();
       popKey = '';
       return true;
@@ -341,7 +381,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     return '';
   }
   function placePop() {
-    const show = topView() && sel && !drag;
+    const show = topView() && sel && !drag && (sel.kind === 'shot' || editing);
     if (!show) { pop.hidden = true; return; }
     const html = popHtml();
     if (!html) { pop.hidden = true; return; }
@@ -360,7 +400,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
 
   // ---------------------------------------------------------------- drawing
   const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * scale();
-  function label(g, t, x, y, color = '#fff', px = 12, w = 650) {
+  function label(g, t, x, y, color = '#fff', px = 13.5, w = 650) {
     g.font = font(px, w); g.lineWidth = 3.5; g.strokeStyle = 'rgba(0,0,0,.65)'; g.lineJoin = 'round';
     g.strokeText(t, x, y); g.fillStyle = color; g.fillText(t, x, y);
   }
@@ -378,24 +418,32 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     if (n.kind === 'text') {
       if (!sp[0]) return;
       g.beginPath(); g.arc(sp[0][0], sp[0][1], on ? 5 : 4, 0, 7); g.fill();
-      g.textAlign = 'left'; label(g, n.text, sp[0][0] + 9, sp[0][1], c, 13.5, 700);
+      g.textAlign = 'left'; label(g, n.text, sp[0][0] + 10, sp[0][1], c, 15.5, 700);
     } else if (n.kind === 'arrow') {
       if (!sp[0] || !sp[1]) return;
       g.beginPath(); g.moveTo(...sp[0]); g.lineTo(...sp[1]); g.stroke(); arrowHead(g, sp[0], sp[1], 13);
-      if (n.text) label(g, n.text, (sp[0][0] + sp[1][0]) / 2, (sp[0][1] + sp[1][1]) / 2 - 12, c);
+      if (n.text) label(g, n.text, (sp[0][0] + sp[1][0]) / 2, (sp[0][1] + sp[1][1]) / 2 - 14, c, 14);
     } else if (n.kind === 'ruler') {
       if (!sp[0] || !sp[1]) return;
       g.beginPath(); g.moveTo(...sp[0]); g.lineTo(...sp[1]); g.stroke();
       const an = Math.atan2(sp[1][1] - sp[0][1], sp[1][0] - sp[0][0]) + Math.PI / 2, tx = Math.cos(an) * 7, ty = Math.sin(an) * 7;
       for (const q of sp) { g.beginPath(); g.moveTo(q[0] - tx, q[1] - ty); g.lineTo(q[0] + tx, q[1] + ty); g.stroke(); }
-      label(g, `${dist(n.pts[0], n.pts[1]).toFixed(2)} m${n.text ? ` · ${n.text}` : ''}`, (sp[0][0] + sp[1][0]) / 2, (sp[0][1] + sp[1][1]) / 2 - 12, c, 12.5, 700);
+      const t = `${dist(n.pts[0], n.pts[1]).toFixed(2)} m${n.text ? ` · ${n.text}` : ''}`, mx = (sp[0][0] + sp[1][0]) / 2, my = (sp[0][1] + sp[1][1]) / 2 - 14;
+      label(g, t, mx, my, c, 14, 700);
+      if (topView()) {
+        // ✕ after the label: delete this measurement
+        const bx = mx + g.measureText(t).width / 2 + 14;
+        g.fillStyle = 'rgba(20,20,20,.85)'; g.beginPath(); g.arc(bx, my, 9, 0, 7); g.fill();
+        g.strokeStyle = '#fff'; g.lineWidth = 1.8; g.beginPath(); g.moveTo(bx - 3.5, my - 3.5); g.lineTo(bx + 3.5, my + 3.5); g.moveTo(bx + 3.5, my - 3.5); g.lineTo(bx - 3.5, my + 3.5); g.stroke();
+        xBtns.push([bx, my]); xBtns[xBtns.length - 1].id = n.id;
+      }
     } else if (n.kind === 'area') {
       const vis = sp.filter(Boolean); if (vis.length < 3) return;
       g.beginPath(); vis.forEach((q, i) => (i ? g.lineTo(...q) : g.moveTo(...q))); g.closePath();
       g.globalAlpha = on ? 0.32 : 0.2; g.fill(); g.globalAlpha = 1; g.stroke();
       const cx = vis.reduce((s, q) => s + q[0], 0) / vis.length, cy = vis.reduce((s, q) => s + q[1], 0) / vis.length;
       let A = 0; for (let i = 0, j = n.pts.length - 1; i < n.pts.length; j = i++) A += n.pts[j][0] * n.pts[i][2] - n.pts[i][0] * n.pts[j][2];
-      label(g, `${n.text ? `${n.text} · ` : ''}${(Math.abs(A) / 2 * scale() * scale()).toFixed(1)} m²`, cx, cy, '#fff', 12, 700);
+      label(g, `${n.text ? `${n.text} · ` : ''}${(Math.abs(A) / 2 * scale() * scale()).toFixed(1)} m²`, cx, cy, '#fff', 14, 700);
     }
     if (on && topView()) for (const q of sp) if (q) { g.fillStyle = '#fff'; g.beginPath(); g.arc(q[0], q[1], 4.5, 0, 7); g.fill(); g.strokeStyle = c; g.lineWidth = 2; g.stroke(); }
   }
@@ -432,7 +480,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
       g.beginPath(); g.arc(pf[0], pf[1], 11, 0, 7); g.fill(); g.stroke();
       g.font = font(10.5, 800); g.fillStyle = ink(c); g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(p.name.replace(/^인물\s*/, '').slice(0, 2) || '人', pf[0], pf[1] + 0.5);
-      label(g, p.name, pf[0], pf[1] + 22, '#fff', 11.5);
+      label(g, p.name, pf[0], pf[1] + 24, '#fff', 13.5);
       return;
     }
     // standing: a silhouette from the feet to the head
@@ -465,6 +513,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     const g = canvas.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
+    xBtns = [];
     for (const n of notes) drawNote(g, n, sel?.kind === 'note' && sel.id === n.id);
     for (const p of people) drawPerson(g, p, proj, { on: sel?.kind === 'person' && sel.id === p.id });
     if (topView() && sel?.kind === 'shot') {

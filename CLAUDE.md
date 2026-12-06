@@ -15,9 +15,9 @@ Talk to the owner in Korean; keep UI text Korean.
 | index.html · library.js · style.css | library page: list, upload, rename, delete |
 | vendor/st/convert-lod.js (from tools/convert-lod.src.js) | PLY → SuperSplat LOD + SOG, **in the browser** (Web Worker, WebGPU decimation). Only the converted files are uploaded |
 | viewer.html · viewer.js · viewer.css | the SuperSplat viewer (`@playcanvas/supersplat-viewer`, PlayCanvas) + our camera mode, cover save, sun button |
-| shots.js | saved camera angles ("컷"): shutter in camera mode, label + colour (editable), list on the right, camera markers with height, GPS → Naver map; the info bar is drawn at download |
-| plan.js | 평면 / 측면 / 쿼터 views (P): orthographic cameras cut at a distance, north up (turnable), pan / zoom; compass bottom left |
-| design.js | set design in the plan view: edit / add cameras (move, lock, boom, pan, tilt, aim handle), people (silhouette + blocking path), notes (text, arrow, ruler, area) |
+| shots.js | saved camera angles ("컷"): shutter in camera mode (after entering a shot from the list: overwrite / new / cancel), label + colour (editable), list on the right, camera markers with height, GPS → Naver map; the info bar is drawn at download |
+| plan.js | 평면도 (P; side / quarter views were removed for now): orthographic top camera cut at a height, north up (turnable), pan / zoom; compass bottom left |
+| design.js | set design in the plan view: edit / add cameras (move, lock, boom, pan, tilt, aim handle), people (silhouette + blocking path), notes (text, arrow, ruler, area); click = drag, double-click = edit; Ctrl+Z / Ctrl+Shift+Z undo (people, notes, shot poses; not adding / deleting cameras) |
 | map.html · map.js · map.css | field map for the crew (Leaflet + Esri imagery, read only): cameras with view wedges, people, notes; Google / Naver links, copy coordinates |
 | sun.js · geo.js | sun path overlay; GPS from original video/photo (read locally, never uploaded); NOAA sun position |
 | api.js · config.js | one API for both backends; config picks local (`''` on localhost) or the Worker |

@@ -26,6 +26,7 @@ function message(text, error = false) { $('loadText').textContent = text || ''; 
 
 const ICON = {
   cam: '<svg viewBox="0 0 20 20"><rect x="2" y="6" width="11" height="9"/><path d="M13 9l5-3v9l-5-3"/><circle cx="5.5" cy="3.5" r="1.8"/><circle cx="10" cy="3.5" r="1.8"/></svg>',
+  eye: '<svg viewBox="0 0 20 20"><path d="M1.5 10s3-5.5 8.5-5.5 8.5 5.5 8.5 5.5-3 5.5-8.5 5.5S1.5 10 1.5 10z"/><circle cx="10" cy="10" r="2.6"/></svg>',
   cover: '<svg viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12"/><path d="M2.5 13l4-4 3 3 3-3 5 5"/><circle cx="13.5" cy="7.5" r="1.2"/></svg>',
 };
 
@@ -82,11 +83,14 @@ function mountOverlays() {
   const group = document.createElement('div');
   group.className = 'sse-buttonGroup';
   group.innerHTML = `<button id="camBtn" class="sse-controlButton pv-btn" title="카메라 모드 (C)">${ICON.cam}</button>`
-    + `<button id="coverBtn" class="sse-controlButton pv-btn" title="지금 화면을 표지·시작 시점으로" hidden>${ICON.cover}</button>`;
+    + `<button id="coverBtn" class="sse-controlButton pv-btn" title="지금 화면을 표지·시작 시점으로" hidden>${ICON.cover}</button>`
+    + `<button id="marksBtn" class="sse-controlButton pv-btn pv-on" title="카메라·인물·메모 표시 (켜고 끄기)">${ICON.eye}</button>`;
   const spacer = bar.querySelector('.sse-spacer');
   bar.insertBefore(group, spacer ? spacer.nextSibling : bar.firstChild);
   $('camBtn').addEventListener('click', toggleCam);
   $('coverBtn').addEventListener('click', () => saveCover());
+  // annotations on / off: just the space when wanted
+  $('marksBtn').addEventListener('click', () => $('marksBtn').classList.toggle('pv-on', !document.body.classList.toggle('pv-clean')));
   $('coverBtn').hidden = !canWrite;
   sun = createSun({
     root, ui, bar: group, meta, id, api, toast,
@@ -124,7 +128,7 @@ camState.on = false;
 const saveCamState = () => localStorage.setItem('previz:cam', JSON.stringify({ aspect: camState.aspect, lens: camState.lens }));
 const lens = { fov: 0, ox: 0, oy: 0 };          // vertical fov of the whole view, and the lens axis offset (clip space)
 let frameRect = null;                            // the frame on screen (CSS px in the viewer) and the viewer's size
-const SHOTS_W = 232;                             // the shot list on the right (viewer.css .shots), kept clear of the frame
+const SHOTS_W = 262;                             // the shot list on the right (viewer.css .shots), kept clear of the frame
 
 function buildStrips() {
   $('aspects').innerHTML = ASPECTS.map(([v, l]) => `<button data-a="${v}">${l}</button>`).join('');
@@ -278,12 +282,17 @@ window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return;
   // ours first (capture), so the viewer does not also act on them
   if (e.code === 'KeyC') { toggleCam(); e.stopImmediatePropagation(); }
-  else if (e.code === 'Enter' && camState.on && shots) { shots.snap(); e.preventDefault(); e.stopImmediatePropagation(); }
+  else if (e.code === 'Enter' && camState.on && shots && !(e.target instanceof HTMLButtonElement)) { shots.snap(); e.preventDefault(); e.stopImmediatePropagation(); }
   else if (e.code === 'Escape' && camState.on && !shots?.picking && !document.pointerLockElement) { exitCam(); e.stopImmediatePropagation(); }
   else if (camState.on && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
     stepLens(e.code === 'ArrowRight' ? 1 : -1); e.preventDefault(); e.stopImmediatePropagation();
   }
 }, true);
+// back (top left): one step back — plan view or camera mode to the normal view, then to the library
+document.querySelector('.back').addEventListener('click', (e) => {
+  if (plan?.on) { e.preventDefault(); plan.exit(); }
+  else if (camState.on) { e.preventDefault(); exitCam(); }
+});
 window.addEventListener('resize', () => { if (camState.on) requestAnimationFrame(layoutCam); });
 document.addEventListener('fullscreenchange', () => { if (camState.on) requestAnimationFrame(layoutCam); });
 
