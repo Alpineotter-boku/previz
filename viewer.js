@@ -12,6 +12,7 @@ import { createSun } from './sun.js';
 import { createShots } from './shots.js';
 import { createPlan } from './plan.js';
 import { createDesign } from './design.js';
+import { LEVEL0, levelDesign, levelPoint } from './geo.js';
 import { PROJECTION_PERSPECTIVE } from 'playcanvas';
 
 const $ = (id) => document.getElementById(id);
@@ -63,6 +64,7 @@ async function openScene() {
     lang: 'ko',
   });
   window.__viewer = viewer;
+  viewer.app.on('update', findSplat);                              // the level goes on the splats as soon as they exist
   viewer.events.on('picker:ready', (pk) => { viewer.picker = pk; });   // not on the handle: shots.js picks the floor with it
   mountOverlays();
   viewer.events.on('loaded:changed', (loaded) => {
@@ -157,7 +159,7 @@ function mountOverlays() {
     getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canDesign, getGeo: () => sun.geo,
     linkParams: () => ({ d: dOwner || '', k: dKey || doc?.share?.key || '' }),
     cam: { state: camState, enter: enterCam, layout: layoutCam, currentView, flash, renderPose },
-    drawPeople: (g, proj) => design?.drawPeople(g, proj), marks,
+    drawPeople: (g, proj) => design?.drawPeople(g, proj), marks, setLevel,
   });
   window.__shots = shots;
   plan = createPlan({
@@ -173,6 +175,25 @@ function mountOverlays() {
   window.__design = design;
 }
 
+// ================================================================= level: a tilted capture set upright (ground.level, shots.js)
+let splat = null, splatBase = null, levelNow = null;
+function findSplat() {
+  if (splat) return;
+  splat = viewer.app.root.findByName('gsplat');
+  if (!splat) return;
+  splatBase = { rot: splat.getLocalRotation().clone(), pos: splat.getLocalPosition().clone() };
+  setLevel(levelNow || meta.ground?.level || LEVEL0);
+}
+/** put the level L [qx, qy, qz, qw, tx, ty, tz] on the splats (also the preview while levelling) */
+function setLevel(L) {
+  levelNow = L;
+  if (!splat) return;
+  const r = splatBase.rot.clone(), p = levelPoint(L, [splatBase.pos.x, splatBase.pos.y, splatBase.pos.z]);
+  splat.setLocalRotation(r.set(L[0], L[1], L[2], L[3]).mul(splatBase.rot));
+  splat.setLocalPosition(p[0], p[1], p[2]);
+  viewer.app.renderNextFrame = true;
+}
+
 // ================================================================= designs: whose, switch, share
 async function loadDesign() {
   if (!dOwner && me && !me.guest) dOwner = me.id;
@@ -180,6 +201,12 @@ async function loadDesign() {
     try { doc = await api.getDesign(id, dOwner, dKey); } catch (e) { doc = null; toast(e.status === 403 ? '이 설계를 볼 권한이 없습니다' : `설계를 불러오지 못했습니다: ${e.message}`); }
   }
   canDesign = !!doc?.can_edit;
+  // drawn before the scene was levelled (or levelled again): move its points along, and save that when allowed
+  const lv = doc && levelDesign(doc, meta.ground?.level);
+  if (lv) {
+    Object.assign(doc, lv);
+    if (canDesign) api.saveDesign(id, dOwner, dKey, { ...lv, level: meta.ground?.level || null }).catch((e) => toast(`설계를 새 수평에 맞춰 저장하지 못했습니다: ${e.message}`));
+  }
   Object.assign(meta, { shots: doc?.shots || [], people: doc?.people || [], notes: doc?.notes || [] });
   renderDesignBar();
 }

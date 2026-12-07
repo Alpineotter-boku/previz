@@ -225,6 +225,8 @@ body.plan-on .compass { bottom: 70px; }
 .pv-ask button { flex: 1; height: 40px; border: 0; border-radius: 6px; background: rgba(255,255,255,.12); color: #fff; font: 650 14px var(--sans); cursor: pointer; }
 .pv-ask button:hover { background: rgba(255,255,255,.22); }
 .pv-ask button.main { background: #2a78b4; }
+.pv-ask.pv-ask-top { top: 70px; transform: translateX(-50%); }   /* levelling preview: keep the scene in sight */
+.pv-ask-top small { font-size: 12.5px; font-weight: 500; color: rgba(255,255,255,.7); }
 /* whose design is open; switch; share */
 .design-bar { pointer-events: auto; display: flex; align-items: center; gap: 6px; margin-left: 10px; padding: 4px 4px 4px 12px; border-radius: 7px;
   background: rgba(0,0,0,.45); font-size: 13.5px; font-weight: 600; white-space: nowrap; }

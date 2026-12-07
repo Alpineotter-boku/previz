@@ -4,7 +4,7 @@
 // Positions come from the scene's GPS location + north (sun path) and the ground (scale, anchor): geo.js sceneToGps.
 // Read only: anyone with the link can look.
 import * as api from './api.js';
-import { sceneToGps, sceneBearing, googleMapsUrl, naverMapUrl } from './geo.js';
+import { sceneToGps, sceneBearing, googleMapsUrl, naverMapUrl, levelDesign } from './geo.js';
 
 // shortcut: Esri World Imagery needs no key, but its terms allow free use only for non-commercial work; for paid work
 // switch to a licensed provider (an ArcGIS plan, VWorld, Kakao, Google) here
@@ -56,6 +56,7 @@ async function load() {
   if (!geo || !Number.isFinite(geo.lat)) { $('list').innerHTML = '<p class="m-empty">이 장면은 아직 위치가 정해지지 않았습니다.<br>뷰어 → 해 동선 → 위치 · 북쪽 맞추기에서 정해 주세요.</p>'; return; }
   let doc = null;
   if (dOwner) { try { doc = await api.getDesign(id, dOwner, dKey); } catch (e) { toast(e.status === 403 ? '이 설계를 볼 권한이 없습니다 (로그인하거나 공유 링크로 여세요)' : '설계를 불러오지 못했습니다'); } }
+  const lv = doc && levelDesign(doc, ground?.level); if (lv) Object.assign(doc, lv);     // drawn before the scene was levelled
   Object.assign(meta, { shots: doc?.shots || [], people: doc?.people || [], notes: doc?.notes || [] });
   const gps = (p) => { const g = sceneToGps(p, geo, ground); return [g.lat, g.lon]; };
   const bounds = L.latLngBounds([[geo.lat, geo.lon]]);

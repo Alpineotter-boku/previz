@@ -21,6 +21,7 @@ import hashlib
 import hmac
 import http.server
 import json
+import math
 import os
 import random
 import re
@@ -454,7 +455,22 @@ def clean_ground(g):
             out["anchor"] = [round(float(a[0]), 4), round(float(a[1]), 4)]
         except (TypeError, ValueError):
             pass
+    q = clean_level(g.get("level"))                             # the turn that levels a tilted capture
+    if q:
+        out["level"] = q
     return out
+
+
+def clean_level(q):
+    """A level: rotation then move [qx, qy, qz, qw, tx, ty, tz] (rotation normalised), or None."""
+    try:
+        q = [float(x) for x in q] if isinstance(q, list) and len(q) == 7 else None
+    except (TypeError, ValueError):
+        return None
+    if not q or not all(math.isfinite(x) and abs(x) < 1e7 for x in q):
+        return None
+    n = math.sqrt(sum(x * x for x in q[:4]))
+    return [round(x / n, 8) for x in q[:4]] + [round(x, 4) for x in q[4:]] if n > 1e-6 else None
 
 
 INFO_KEYS = {"splats_source", "splats", "sh_degree", "up", "view", "light_size", "convert_secs", "source_size",
@@ -667,7 +683,7 @@ def access(d, me, k):
 def design_out(d, acc, me):
     o = read_user(d["owner"])
     out = {"owner": d["owner"], "owner_name": o["name"] if o else d["owner"], "owner_role": (o or {}).get("role", ""),
-           "shots": d["shots"], "people": d["people"], "notes": d["notes"], "can_edit": acc == "edit",
+           "shots": d["shots"], "people": d["people"], "notes": d["notes"], "level": d.get("level"), "can_edit": acc == "edit",
            "is_owner": bool(me) and me["id"] == d["owner"], "updated": d.get("updated")}
     if out["is_owner"]:
         out["share"] = {"link": d["share"]["link"], "key": d["key"],
@@ -733,6 +749,8 @@ def designs(method, sid, parts, me, k, body_bytes):
         d["people"] = [p for p in map(clean_person, body["people"][:100]) if p]
     if isinstance(body.get("notes"), list):
         d["notes"] = [n for n in map(clean_note, body["notes"][:300]) if n]
+    if "level" in body:                                        # the scene level its points were drawn under
+        d["level"] = clean_level(body["level"])
     if isinstance(body.get("share"), dict):
         if not own:
             return {"error": "설계 주인만 공유를 바꿀 수 있습니다"}, 403

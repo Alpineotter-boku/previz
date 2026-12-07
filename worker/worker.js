@@ -213,7 +213,7 @@ function access(d, me, k) {
 }
 async function designOut(env, d, acc, me) {
   const o = await readUser(env, d.owner);
-  const out = { owner: d.owner, owner_name: o ? o.name : d.owner, owner_role: o ? o.role || '' : '', shots: d.shots, people: d.people, notes: d.notes,
+  const out = { owner: d.owner, owner_name: o ? o.name : d.owner, owner_role: o ? o.role || '' : '', shots: d.shots, people: d.people, notes: d.notes, level: d.level || null,
     can_edit: acc === 'edit', is_owner: !!me && me.id === d.owner, updated: d.updated };
   if (out.is_owner) {
     out.share = { link: d.share.link, key: d.key,
@@ -266,6 +266,7 @@ async function designs(req, env, p, me, k) {
   }
   if (Array.isArray(body.people)) d.people = body.people.slice(0, 100).map(cleanPerson).filter(Boolean);
   if (Array.isArray(body.notes)) d.notes = body.notes.slice(0, 300).map(cleanNote).filter(Boolean);
+  if ('level' in body) d.level = cleanLevel(body.level);           // the scene level its points were drawn under
   if (body.share && typeof body.share === 'object') {
     if (!own) return fail('설계 주인만 공유를 바꿀 수 있습니다', 403);
     const link = ['none', 'view', 'edit'].includes(body.share.link) ? body.share.link : d.share.link;
@@ -478,7 +479,15 @@ function cleanGround(g) {
   const out = { y: Math.round(y * 1e4) / 1e4, scale, scale_set: !!g.scale_set };
   const a = g.anchor;                                            // the scene point at the GPS location (x, z)
   if (Array.isArray(a) && a.length === 2 && a.every((x) => Number.isFinite(+x))) out.anchor = a.map((x) => Math.round(+x * 1e4) / 1e4);
+  const q = cleanLevel(g.level);                                 // the turn that levels a tilted capture
+  if (q) out.level = q;
   return out;
+}
+/** a level: rotation then move [qx, qy, qz, qw, tx, ty, tz] (rotation normalised), or null */
+function cleanLevel(q) {
+  if (!Array.isArray(q) || q.length !== 7 || !q.every((x) => Number.isFinite(+x) && Math.abs(+x) < 1e7)) return null;
+  const n = Math.hypot(...q.slice(0, 4).map(Number));
+  return n > 1e-6 ? [...q.slice(0, 4).map((x) => Math.round(+x / n * 1e8) / 1e8), ...q.slice(4).map((x) => Math.round(+x * 1e4) / 1e4)] : null;
 }
 
 export default {

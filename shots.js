@@ -3,6 +3,7 @@
 // back there with that lens and aspect. In the scene each shot is a camera marker in its colour: its label, which way
 // it looks (the frame's corners), and a dashed line down to the floor with its height.
 // Heights need the floor (one click). Scene units are taken as metres; "거리 맞추기" corrects that with a known length.
+// A tilted capture is set level with three floor points or a pillar (bottom, top), previewed before it is saved.
 // A shot's GPS position comes from the scene's location and north (sun path) plus the GPS anchor (default: origin);
 // it opens in Google Maps (the app on phones), copies as text, and all shots show together on the field map (map.html).
 // Shots can also be moved, turned and added in the plan view (design.js, through update / add below): their pictures
@@ -11,7 +12,7 @@
 // scale_set, anchor }, pictures (the frame only) as shots/<id>.jpg; the info bar is drawn when a picture is downloaded,
 // so it always shows the current label, colour and height.
 
-import { sceneToGps, sceneBearing, googleMapsUrl } from './geo.js';
+import { sceneToGps, sceneBearing, googleMapsUrl, LEVEL0, qToUp, qAngle, levelThen, levelMove } from './geo.js';
 
 const SENSOR_W = 24.89;                       // Super 35, as camera mode
 const RAD = Math.PI / 180;
@@ -27,7 +28,7 @@ const colorOf = (s) => s.color || COLORS[((parseInt(s.n, 10) || 1) - 1) % COLORS
 const ink = (hex) => { const v = parseInt(hex.slice(1), 16); return ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 > 150 ? '#111' : '#fff'; };
 const ymdhm = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 
-export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, getGeo, canWrite, cam, drawPeople, marks, linkParams }) {
+export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, getGeo, canWrite, cam, drawPeople, marks, linkParams, setLevel }) {
   let shots = Array.isArray(meta.shots) ? meta.shots.slice() : [];
   let ground = meta.ground || null;
   let open = false, active = null, editing = null, busy = false, picking = null, firstPoint = null, lastKey = '';
@@ -47,6 +48,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
       <p id="groundInfo"></p>
       <div class="shots-row"><button id="fieldMap" class="sun-btn" title="모든 카메라 위치를 위성지도에 표시합니다. 링크를 스태프와 공유하세요">현장 지도 열기 · 링크 복사</button></div>
       <div class="shots-row" id="groundBtns"><button id="floorBtn" class="sun-chip">바닥 찍기</button><button id="scaleBtn" class="sun-chip">거리 맞추기</button><button id="anchorBtn" class="sun-chip" title="GPS 위치(촬영을 시작한 곳 등)에 해당하는 지점을 찍습니다">GPS 기준점</button></div>
+      <div class="shots-row" id="levelBtns"><button id="planeBtn" class="sun-chip" title="평평한 바닥 세 곳을 찍으면 그 면이 수평이 되도록 장면을 돌립니다">수평: 바닥 3점</button><button id="pillarBtn" class="sun-chip" title="기둥·벽 모서리의 아래와 위를 찍으면 그 선이 수직이 되도록 장면을 돌립니다">수평: 기둥 2점</button></div>
     </div>`;
   root.appendChild(panel);
   const q = (s) => panel.querySelector(s);
@@ -64,6 +66,8 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   q('#floorBtn').addEventListener('click', () => startPick('floor'));
   q('#scaleBtn').addEventListener('click', () => startPick('scale'));
   q('#anchorBtn').addEventListener('click', () => startPick('anchor'));
+  q('#planeBtn').addEventListener('click', () => startPick('plane'));
+  q('#pillarBtn').addEventListener('click', () => startPick('pillar'));
   q('#fieldMap').addEventListener('click', () => {
     if (!gpsOf([0, 0, 0])) { toast('해 동선 → 위치 · 북쪽 맞추기에서 장면 위치를 먼저 정해 주세요'); return; }
     const u = new URL('map.html', location.href); u.search = '';
@@ -135,8 +139,8 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     }).join('');
     q('#groundInfo').innerHTML = !ground ? '높이 기준: <b>바닥 미지정</b> — 바닥을 한 번 찍으면 카메라 높이가 표시됩니다.'
       : `높이 기준: 바닥 지정됨 · ${ground.scale_set ? `축척 맞춤 (장면 1 = ${(+ground.scale).toPrecision(3)} m)` : '장면 단위 = m (실제와 다르면 거리 맞추기)'}`
-        + (ground.anchor ? ' · GPS 기준점 지정됨' : '');
-    q('#groundBtns').hidden = !w;
+        + (ground.anchor ? ' · GPS 기준점 지정됨' : '') + (ground.level ? ` · 수평 보정 ${qAngle(ground.level).toFixed(1)}°` : '');
+    q('#groundBtns').hidden = q('#levelBtns').hidden = !w;
     q('#scaleBtn').disabled = q('#anchorBtn').disabled = !ground;
   }
 
@@ -273,10 +277,10 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
 
   // ---------------------------------------------------------------- go to / delete / download / map
   /** A small question over the scene with a few answers (the first is the default). */
-  function ask(html, choices) {
+  function ask(html, choices, cls = '') {
     return new Promise((res) => {
       const d = document.createElement('div');
-      d.className = 'pv-ask';
+      d.className = `pv-ask ${cls}`;
       d.innerHTML = `<p>${html}</p><div>${choices.map(([k, t], i) => `<button data-k="${k}" class="${i ? '' : 'main'}">${t}</button>`).join('')}</div>`;
       root.appendChild(d);
       const done = (k) => { d.remove(); res(k); };
@@ -317,9 +321,11 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   }
 
   // ---------------------------------------------------------------- floor, scale, GPS anchor: clicks on the scene
-  const PICK_HINT = { floor: '바닥을 클릭하세요', scale: '길이를 아는 두 점 중 첫 점을 클릭하세요', anchor: 'GPS 위치(촬영 시작 지점 등)를 클릭하세요' };
+  const PICK_HINT = { floor: '바닥을 클릭하세요', scale: '길이를 아는 두 점 중 첫 점을 클릭하세요', anchor: 'GPS 위치(촬영 시작 지점 등)를 클릭하세요',
+    plane: '평평한 바닥의 서로 떨어진 세 곳을 차례로 클릭하세요 (1/3)', pillar: '기둥이나 벽 모서리의 아래쪽을 클릭하세요' };
+  let pts = [];                        // levelling: the points clicked so far
   function startPick(kind) {
-    picking = kind; firstPoint = null;
+    picking = kind; firstPoint = null; pts = [];
     root.classList.add('pv-picking');
     toast(`${PICK_HINT[kind]} (Esc: 취소)`);
   }
@@ -343,12 +349,45 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     const p = [hit.position.x, hit.position.y, hit.position.z];
     if (picking === 'floor') { stopPick(); return saveGround({ scale: 1, scale_set: false, ...(ground || {}), y: p[1] }); }
     if (picking === 'anchor') { stopPick(); return saveGround({ ...ground, anchor: [p[0], p[2]] }); }
+    if (picking === 'plane' || picking === 'pillar') {
+      pts.push(p);
+      if (picking === 'plane' && pts.length < 3) { toast(`다음 바닥 점을 클릭하세요 (${pts.length + 1}/3)`); return; }
+      if (picking === 'pillar' && pts.length < 2) { toast('같은 기둥의 위쪽을 클릭하세요'); return; }
+      const kind = picking, [a, b, c] = pts;
+      stopPick();
+      return previewLevel(kind, a, b, c);
+    }
     if (!firstPoint) { firstPoint = p; toast('이제 두 번째 점을 클릭하세요'); return; }
     const units = Math.hypot(p[0] - firstPoint[0], p[1] - firstPoint[1], p[2] - firstPoint[2]);
     stopPick();
     const m = parseFloat(String(prompt('찍은 두 점 사이의 실제 거리 (m)', (units * scale()).toFixed(2)) || '').replace(',', '.'));
     if (!(m > 0) || !(units > 1e-6)) return;
     saveGround({ ...ground, scale: m / units, scale_set: true });
+  }
+  /** turn the scene so the clicked floor (three points) is flat or the pillar (two points) is upright, show it, then save or undo */
+  async function previewLevel(kind, a, b, c) {
+    let up, pivot;
+    if (kind === 'plane') {
+      up = cross(sub(b, a), sub(c, a));
+      pivot = [0, 1, 2].map((i) => (a[i] + b[i] + c[i]) / 3);
+    } else { up = sub(b, a); pivot = a[1] <= b[1] ? a : b; }
+    if (Math.hypot(...up) < 1e-9) { toast('점들이 너무 가깝거나 한 줄 위에 있습니다. 다시 해 주세요'); return; }
+    if (up[1] < 0) up = up.map((x) => -x);
+    const qd = qToUp(up), deg = qAngle(qd);
+    if (deg > 45) { toast(`${deg.toFixed(0)}°나 기울어 있습니다. 바닥(또는 기둥)을 제대로 찍었는지 확인해 주세요`); return; }
+    const L0 = (ground && ground.level) || LEVEL0, L1 = levelThen(L0, qd, pivot), mv = levelMove(L0, L1);
+    setLevel(L1);
+    const k = await ask(`수평을 ${deg.toFixed(1)}° 맞췄습니다. 장면이 똑바로 섰나요?<br><small>저장하면 이 장면의 모든 설계(카메라·인물·메모)와 시작 시점도 함께 옮겨집니다.</small>`,
+      [['save', '저장'], ['cancel', '되돌리기']], 'pv-ask-top');
+    if (k !== 'save') { setLevel(L0); return; }
+    const old = ground || { y: pivot[1], scale: 1, scale_set: false };
+    const a0 = old.anchor || [0, 0], an = mv([a0[0], old.y, a0[1]]);
+    const g = { ...old, level: L1, anchor: [an[0], an[2]], y: kind === 'plane' || !ground ? pivot[1] : mv([pivot[0], old.y, pivot[2]])[1] };
+    const ch = { ground: g };
+    if (meta.view && meta.view.eye && meta.view.target) ch.view = { eye: mv(meta.view.eye), target: mv(meta.view.target) };
+    try { await api.update(id, ch); } catch (e) { setLevel(L0); toast(`저장하지 못했습니다: ${e.message}`); return; }
+    toast('수평을 저장했습니다. 다시 불러옵니다…');
+    setTimeout(() => location.reload(), 600);      // the open design moves to the new level as it loads (viewer.js)
   }
   async function saveGround(g) {
     try { const m = await api.update(id, { ground: g }); ground = m.ground || g; meta.ground = ground; toast('저장했습니다'); }

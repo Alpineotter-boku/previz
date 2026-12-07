@@ -189,3 +189,48 @@ export function sceneBearing(d, geo) {
 /** Google Maps at a point: on phones this opens the Google Maps app when it is installed. */
 export const googleMapsUrl = (lat, lon) => `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lon.toFixed(6)}`;
 export const naverMapUrl = (lat, lon) => `https://map.naver.com/p/search/${lat.toFixed(6)},${lon.toFixed(6)}`;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Levelling: a tilted capture is set upright by a turn about a point on it, put on the splats as ground.level
+// [qx, qy, qz, qw, tx, ty, tz] (point → q·point + t). Designs keep the level their points were drawn under
+// (doc.level); levelDesign moves them to the scene's current one.
+const qmul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+const qinv = (q) => [-q[0], -q[1], -q[2], q[3]];
+/** the point p turned by the rotation q */
+export function qrot(q, p) {
+  const r = qmul(qmul(q, [p[0], p[1], p[2], 0]), qinv(q));
+  return [r[0], r[1], r[2]];
+}
+export const LEVEL0 = [0, 0, 0, 1, 0, 0, 0];
+/** the point p under the level L */
+export const levelPoint = (L, p) => qrot(L, p).map((x, i) => x + L[4 + i]);
+/** the smallest turn taking direction d (any length) to straight up (+Y) */
+export function qToUp(d) {
+  const l = Math.hypot(...d), u = d.map((x) => x / l);
+  const q = [-u[2], 0, u[0], 1 + u[1]], n = Math.hypot(...q);         // axis u × Y, angle acos(u·Y), half-angle form
+  return n < 1e-9 ? [1, 0, 0, 0] : q.map((x) => x / n);
+}
+/** degrees the rotation q tilts by */
+export const qAngle = (q) => 2 * Math.acos(Math.min(1, Math.abs(q[3]))) * 180 / Math.PI;
+/** the level L followed by a turn q about the point c */
+export function levelThen(L, q, c) {
+  const t = qrot(q, [L[4] - c[0], L[5] - c[1], L[6] - c[2]]).map((x, i) => x + c[i]);
+  return [...qmul(q, L), ...t];
+}
+/** the map taking points under level A to points under level B */
+export function levelMove(A, B) {
+  const qi = qinv(A);
+  return (p) => levelPoint(B, qrot(qi, [p[0] - A[4], p[1] - A[5], p[2] - A[6]]));
+}
+/** a design's points moved from the level they were drawn under to the scene's: { shots, people, notes } or null if already there */
+export function levelDesign(doc, level) {
+  const from = (doc && doc.level) || LEVEL0, to = level || LEVEL0;
+  if (from.every((x, i) => Math.abs(x - to[i]) < 1e-9)) return null;
+  const mv = levelMove(from, to), r = (p) => mv(p).map((x) => Math.round(x * 1e4) / 1e4);
+  return {
+    shots: (doc.shots || []).map((s) => ({ ...s, eye: r(s.eye), target: r(s.target) })),
+    people: (doc.people || []).map((p) => ({ ...p, path: p.path.map(r) })),
+    notes: (doc.notes || []).map((n) => ({ ...n, pts: n.pts.map(r) })),
+  };
+}

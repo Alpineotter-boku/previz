@@ -5,7 +5,7 @@
 // corrects the compass. Works in Safari on iPhone and Chrome on Android, no app.
 // Everything is in metres around the scene's GPS point: x east, y north, z up (geo.js sceneToEnu).
 import * as api from './api.js';
-import { sceneToEnu } from './geo.js';
+import { sceneToEnu, levelDesign } from './geo.js';
 
 // shortcut: Korea's magnetic declination (about 9° west); other countries are off by their own, dragging corrects it
 const DECL = -9;
@@ -59,6 +59,7 @@ async function load() {
   if (!geo || !Number.isFinite(geo.lat)) { $('sub').textContent = '장면 위치 · 북쪽이 아직 정해지지 않았습니다 (뷰어 → 해 동선)'; return; }
   if (!geo.north_set) toast('북쪽이 아직 맞춰지지 않은 장면입니다. 방향이 크게 틀릴 수 있습니다');
   if (dOwner) { try { design = Object.assign(design, await api.getDesign(id, dOwner, dKey)); } catch (e) { toast(e.status === 403 ? '이 설계를 볼 권한이 없습니다' : '설계를 불러오지 못했습니다'); } }
+  const lv = levelDesign(design, ground?.level); if (lv) Object.assign(design, lv);   // drawn before the scene was levelled
   const atGround = (p) => { const q = enu(p); return [q[0], q[1], PHONE_H]; };
   spots = [
     ...design.shots.map((s) => ({ key: `s:${s.id}`, label: `카메라 ${s.n} 자리`, enu: atGround(s.eye) })),
