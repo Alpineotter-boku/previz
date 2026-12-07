@@ -19,6 +19,7 @@ Talk to the owner in Korean; keep UI text Korean.
 | (viewer.js) | eye button in the toolbar: a list of what is drawn (모두 보기 + 카메라 / 인물 / 동선 / 메모 / 화살표 / 자 / 영역); shot pictures still include people |
 | plan.js | 평면도 (P; side / quarter views were removed for now): orthographic top camera cut at a height, north up (turnable), pan / zoom; compass bottom left |
 | design.js | set design in the plan view: edit / add cameras (move, lock, boom, pan, tilt, aim handle), people (silhouette + blocking path), notes (text, arrow, ruler, area); click = drag, double-click = edit; Ctrl+Z / Ctrl+Shift+Z undo (people, notes, shot poses; not adding / deleting cameras) |
+| people3d.js | people's bodies as cut-outs in the PlayCanvas scene (turn to the camera about the vertical; alpha-test, so they write depth and splats in front hide them). Names, paths and the plan view stay 2D in design.js; shot pictures get bodies from the render, names drawn on |
 | map.html · map.js · map.css | field map for the crew (Leaflet + Esri imagery, read only): cameras with view wedges, people, notes; Google / Naver links, copy coordinates |
 | ar.html · ar.js · ar.css | field AR for phones (Safari / Chrome, no app; from the field map): camera video + gyro / compass, design drawn at real size from a chosen standing spot (camera, person, text note, GPS); turning follows, walking does not; drag sideways = compass correction |
 | sun.js · geo.js | sun path overlay; GPS from original video/photo (read locally, never uploaded); NOAA sun position |

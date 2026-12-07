@@ -174,7 +174,7 @@ function mountOverlays() {
   window.__plan = plan;
   design = createDesign({
     root, ui, id, meta, api: dapi, toast, getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canDesign,
-    plan, shots, cam: camState, marks,
+    plan, shots, cam: camState, marks, capturing: () => !!forced,
   });
   plan.setHandler(design.handle);
   window.__design = design;

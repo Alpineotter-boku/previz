@@ -12,6 +12,8 @@
 // meta.notes [{ id, kind, color, text, pts }]. Esc cancels, Delete removes the selection, Enter finishes an area,
 // Ctrl+Z / Ctrl+Shift+Z undo / redo (people, notes, camera poses and locks; adding or deleting a camera is not undone).
 
+import { createPeople3d } from './people3d.js';
+
 const COLORS = ['#ff5a5f', '#ffb020', '#3ecf8e', '#3fa7ff', '#a77bff', '#ff7ac6', '#2dd4cf', '#c6e04a'];
 const NOTE_COLORS = ['#ffffff', '#ffd54a', '#ff5a5f', '#3ecf8e', '#3fa7ff', '#a77bff'];
 const TOOLS = [['select', '선택'], ['camera', '카메라+'], ['person', '인물+'], ['text', '메모'], ['arrow', '화살표'], ['ruler', '자'], ['area', '영역']];
@@ -25,7 +27,8 @@ const ink = (hex) => { const v = parseInt(hex.slice(1), 16); return ((v >> 16) *
 const font = (px, w = 700) => `${w} ${px}px Pretendard, -apple-system, "Segoe UI", sans-serif`;
 const r2 = (v) => Math.round(v * 1e4) / 1e4;
 
-export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam, canWrite, plan, shots, marks }) {
+export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam, canWrite, plan, shots, marks, capturing }) {
+  let people3d = null;                               // bodies in the scene, hidden by what stands in front (people3d.js)
   let people = Array.isArray(meta.people) ? meta.people : [];
   let notes = Array.isArray(meta.notes) ? meta.notes : [];
   let tool = 'select', sel = null, editing = false, moving = false, addingPath = false, drag = null, draft = null, hoverPt = null;
@@ -454,7 +457,9 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     if (on && topView()) for (const q of sp) if (q) { g.fillStyle = '#fff'; g.beginPath(); g.arc(q[0], q[1], 4.5, 0, 7); g.fill(); g.strokeStyle = c; g.lineWidth = 2; g.stroke(); }
   }
   /** a person: the blocking path on the floor, and their silhouette at the point they stand at */
-  function drawPerson(g, p, pr, { on = false, path = true, body = true } = {}) {
+  // flat: the plan view, where the body is drawn here; otherwise it stands in the scene (people3d.js) and this adds
+  // the name, and an outline when selected
+  function drawPerson(g, p, pr, { on = false, path = true, body = true, flat = false } = {}) {
     const sp = p.path.map(pr), c = p.color, s1 = scale();
     if (path && sp.length > 1) {
       g.strokeStyle = c; g.fillStyle = c; g.lineWidth = on ? 2.6 : 1.8; g.setLineDash([7, 5]);
@@ -477,7 +482,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     if (!pf) return;
     const nxt = p.path[p.at + 1] || null, prv = p.path[p.at - 1] || null;
     const face = nxt ? [nxt[0] - feet[0], nxt[2] - feet[2]] : prv ? [feet[0] - prv[0], feet[2] - prv[2]] : null;
-    if (!ph || Math.hypot(ph[0] - pf[0], ph[1] - pf[1]) < 16) {
+    if (flat && (!ph || Math.hypot(ph[0] - pf[0], ph[1] - pf[1]) < 16)) {
       // seen from above: a disc with the way they face
       g.fillStyle = c; g.strokeStyle = on ? '#fff' : 'rgba(0,0,0,.6)'; g.lineWidth = on ? 2.5 : 1.5;
       if (face) {
@@ -491,7 +496,8 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
       return;
     }
     // standing: a silhouette from the feet to the head
-    const h = Math.hypot(ph[0] - pf[0], ph[1] - pf[1]), an = Math.atan2(ph[0] - pf[0], -(ph[1] - pf[1]));
+    if (!ph) return;
+    const h =Math.hypot(ph[0] - pf[0], ph[1] - pf[1]), an = Math.atan2(ph[0] - pf[0], -(ph[1] - pf[1]));
     g.save(); g.translate(pf[0], pf[1]); g.rotate(an); g.scale(h, h);
     g.beginPath();
     g.arc(0, -0.915, 0.07, 0, 7);
@@ -501,8 +507,8 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     for (const [x, y] of [...half].reverse()) g.lineTo(-x, y);
     g.closePath();
     g.restore();
-    g.globalAlpha = 0.82; g.fillStyle = c; g.fill(); g.globalAlpha = 1;
-    g.strokeStyle = on ? '#fff' : 'rgba(0,0,0,.55)'; g.lineWidth = on ? 2 : 1; g.stroke();
+    if (flat) { g.globalAlpha = 0.82; g.fillStyle = c; g.fill(); g.globalAlpha = 1; }
+    if (flat || on) { g.strokeStyle = on ? '#fff' : 'rgba(0,0,0,.55)'; g.lineWidth = on ? 2 : 1; g.stroke(); }
     g.textAlign = 'center'; g.textBaseline = 'middle';
     label(g, p.name, ph[0], ph[1] - Math.max(10, h * 0.08), '#fff', Math.max(10, Math.min(13, h * 0.08)));
   }
@@ -513,6 +519,9 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     const rect = canvas.getBoundingClientRect(), W = rect.width, H = rect.height, dpr = Math.min(2, window.devicePixelRatio || 1);
     const key = [ver, W, H, plan.on, plan.view, c.camera.orthoHeight, c.camera.fov, c.camera.projectionOffset?.x, ...Array.from(c.getWorldTransform().data, (x) => x.toFixed(4))].join(',');
     tools.hidden = !topView();
+    if (!people3d) people3d = createPeople3d({ app: getViewer().app, getCam, shapes: { m: MALE, f: FEMALE },
+      visible: () => capturing() || (marks.person && !topView()) });
+    people3d.sync(people, scale());
     if (key === lastKey) return;
     lastKey = key;
     proj = makeProj();
@@ -522,7 +531,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     g.clearRect(0, 0, W, H);
     xBtns = [];
     for (const n of notes) if (marks[n.kind]) drawNote(g, n, sel?.kind === 'note' && sel.id === n.id);
-    if (marks.person || marks.path) for (const p of people) drawPerson(g, p, proj, { on: sel?.kind === 'person' && sel.id === p.id, path: marks.path, body: marks.person });
+    if (marks.person || marks.path) for (const p of people) drawPerson(g, p, proj, { on: sel?.kind === 'person' && sel.id === p.id, path: marks.path, body: marks.person, flat: topView() });
     if (topView() && sel?.kind === 'shot') {
       const s = shot(sel.id), a = s && aimHandle(s), pe = s && proj(s.eye);
       if (a && pe) {
@@ -542,7 +551,7 @@ export function createDesign({ root, ui, id, meta, api, toast, getViewer, getCam
     placePop();
   }
 
-  /** People into a shot picture: proj maps scene points to its pixels. */
+  /** People's names into a shot picture (their bodies are in the render): proj maps scene points to its pixels. */
   function drawPeople(g, pr) { for (const p of people) drawPerson(g, p, pr, { path: false }); }
 
   setTool('select');
