@@ -69,7 +69,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   q('#planeBtn').addEventListener('click', () => startPick('plane'));
   q('#pillarBtn').addEventListener('click', () => startPick('pillar'));
   q('#fieldMap').addEventListener('click', () => {
-    if (!gpsOf([0, 0, 0])) { toast('해 동선 → 위치 · 북쪽 맞추기에서 장면 위치를 먼저 정해 주세요'); return; }
+    if (!gpsOf([0, 0, 0])) { toast('장면의 위도·경도가 아직 없습니다: 해 동선 → 1. 위치에서 한 번만 정해 주세요'); return; }
     const u = new URL('map.html', location.href); u.search = '';
     u.searchParams.set('id', id);
     const lp = linkParams();
@@ -316,7 +316,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   }
   function openMap(s) {
     const p = gpsOf(s.eye);
-    if (!p) { toast('해 동선 → 위치·북쪽 맞추기에서 장면 위치를 먼저 정해 주세요'); return; }
+    if (!p) { toast('장면의 위도·경도가 아직 없습니다: 해 동선 → 1. 위치에서 한 번만 정해 주세요'); return; }
     window.open(googleMapsUrl(p.lat, p.lon), '_blank', 'noopener');      // phones: the Google Maps app when installed
   }
 

@@ -70,6 +70,8 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
       try { const m = await api.update(id, { geo }); if (m.geo) meta.geo = m.geo; } catch (e) { toast(`위치를 저장하지 못했습니다: ${e.message}`); }
     }, 700);
   }
+  // set on this device but never reached the server (older versions dropped north without a location): send it now
+  if (!meta.geo && local && canWrite()) save();
   function setGeo(changes) { geo = { north: 0, north_set: false, ...(geo || {}), ...changes }; save(); refresh(); }
 
   // ---------------------------------------------------------------- panel events

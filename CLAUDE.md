@@ -39,7 +39,7 @@ views or edits as share.link says; the admin views all. Old scenes' meta shots/p
 on first read. Whole lists are saved: two editors at once overwrite each other (shortcut in worker.js).
 
 Scene meta (meta.json): name, splats, lod_counts, light_size, view {eye, target} (start view), thumb, owner,
-format 'lod', geo {lat, lon, north, north_set, date, time, source}, ground (below). In a design:
+format 'lod', geo {lat, lon, north, north_set, date, time, source} (north may be saved before lat / lon: check Number.isFinite(geo.lat)), ground (below). In a design:
 shots [{id, n (label, e.g. "3" or "3A"), color, eye, target, lens, aspect, v (saved at, ms)}] (pictures = the frame only, designs/<uid>/shots/<id>.jpg;
 images of shots dropped from the list are deleted), ground {y, scale (m per scene unit, default 1 = scene units are metres), scale_set,
 anchor [x, z] (scene point at geo lat/lon; default origin), level [qx,qy,qz,qw,tx,ty,tz] (turn + move put on the splats to set a tilted capture upright: 3 floor points or a pillar, previewed; viewer.js setLevel)}. A design keeps the level its points were drawn under (doc.level); geo.js levelDesign moves them on load (viewer saves it). Shot GPS = geo + north + scale + anchor (geo.js sceneToGps).

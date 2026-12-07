@@ -352,13 +352,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 def clean_geo(g):
     """Scene location for the sun path: lat / lon (degrees), north (the scene's heading of north, degrees),
     and optionally the capture date / time and where the location came from."""
-    try:
-        lat, lon = float(g["lat"]), float(g["lon"])
-    except (KeyError, TypeError, ValueError):
-        return None
-    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-        return None
-    out = {"lat": round(lat, 7), "lon": round(lon, 7), "north_set": bool(g.get("north_set"))}
+    out = {"north_set": bool(g.get("north_set"))}
+    if g.get("lat") is not None and g.get("lon") is not None:
+        try:
+            lat, lon = float(g["lat"]), float(g["lon"])
+        except (TypeError, ValueError):
+            return None
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            return None
+        out.update(lat=round(lat, 7), lon=round(lon, 7))
+    elif not out["north_set"]:
+        return None                  # north alone is kept, so it is not lost before the location is set
     try:
         out["north"] = round(((float(g.get("north") or 0) + 180) % 360) - 180, 2)
     except (TypeError, ValueError):

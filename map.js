@@ -53,7 +53,7 @@ async function load() {
   document.title = `${meta.name} — 현장 지도`;
   $('name').textContent = meta.name;
   const geo = meta.geo, ground = meta.ground || null, sc = (ground && ground.scale) || 1;
-  if (!geo || !Number.isFinite(geo.lat)) { $('list').innerHTML = '<p class="m-empty">이 장면은 아직 위치가 정해지지 않았습니다.<br>뷰어 → 해 동선 → 위치 · 북쪽 맞추기에서 정해 주세요.</p>'; return; }
+  if (!geo || !Number.isFinite(geo.lat)) { $('list').innerHTML = '<p class="m-empty">이 장면의 위도·경도가 아직 없습니다 (북쪽과는 따로 한 번만 정하면 됩니다).<br>뷰어 → 해 동선 → 위치 · 북쪽 맞추기 → 1. 위치에서 원본 영상·사진의 GPS를 읽거나 위도, 경도를 넣어 주세요.</p>'; return; }
   let doc = null;
   if (dOwner) { try { doc = await api.getDesign(id, dOwner, dKey); } catch (e) { toast(e.status === 403 ? '이 설계를 볼 권한이 없습니다 (로그인하거나 공유 링크로 여세요)' : '설계를 불러오지 못했습니다'); } }
   const lv = doc && levelDesign(doc, ground?.level); if (lv) Object.assign(doc, lv);     // drawn before the scene was levelled
