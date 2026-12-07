@@ -246,3 +246,31 @@ body.plan-on .compass { bottom: 70px; }
 .pv-share select, .pv-share input { height: 38px; padding: 0 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.35); color: #fff; font: 600 14.5px var(--sans); }
 .pv-share select option { background: #222; }
 .pv-share .pv-share-who { display: block; margin: -4px 0 14px; font-size: 12.5px; line-height: 1.5; }
+
+/* the viewer sets touch-action: none on everything inside it; let our panels scroll by touch */
+#viewer :is(.sun-panel, .shots-list, .design-pop, .design-list, .marks-pop),
+#viewer :is(.sun-panel, .shots-list, .design-pop, .design-list, .marks-pop) * { touch-action: pan-y; }
+.sun-panel, .shots-list, .design-list { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+
+/* phones (viewer.js opens one of sun / shots at a time here) */
+@media (max-width: 640px), (max-height: 500px) {
+  .title { min-width: 0; }
+  .title b { max-width: 40vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.shots-open .shutter { right: max(22px, env(safe-area-inset-right)); }
+  body.plan-on.shots-open .plan-bar { left: 50%; }
+}
+/* upright: panels become a sheet above the toolbar */
+@media (max-width: 640px) {
+  .top { right: max(12px, env(safe-area-inset-right)); flex-wrap: wrap; row-gap: 6px; }
+  .title { flex: 1; }
+  .title b { max-width: none; }
+  .design-bar { margin-left: 0; }
+  .sun-panel, .shots, body.shots-open .sun-panel { top: auto; left: 8px; right: 8px; bottom: calc(max(16px, env(safe-area-inset-bottom)) + 60px);
+    width: auto; max-height: 48%; }
+  .shots-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .shots-list li { margin: 0; }
+}
+/* sideways: panels on the right, under the title / design bar row, above the toolbar */
+@media (max-height: 500px) and (min-width: 641px) {
+  .sun-panel, .shots { top: 58px; max-height: calc(100% - 134px); width: 300px; }
+}

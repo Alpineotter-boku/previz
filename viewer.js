@@ -162,6 +162,11 @@ function mountOverlays() {
     drawPeople: (g, proj) => design?.drawPeople(g, proj), marks, setLevel,
   });
   window.__shots = shots;
+  // phones: one floating panel at a time (viewer.css "phones"), and the shot list waits for a tap
+  const phone = () => matchMedia('(max-width: 640px), (max-height: 500px)').matches;
+  if (phone()) shots.setOpen(false);
+  $('sunBtn').addEventListener('click', () => { if (phone() && sun.on) shots.setOpen(false); });
+  $('shotsBtn').addEventListener('click', () => { if (phone() && shots.open) sun.toggle(false); });
   plan = createPlan({
     root, ui, bar: group, id, toast, getViewer: () => viewer, getCam: () => camEntity, getGeo: () => sun.geo, getGround: () => shots.ground,
     onEnter: () => { exitCam(); if (sun.on) sun.toggle(false); },
