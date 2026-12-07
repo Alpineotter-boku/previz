@@ -36,6 +36,7 @@ const base = Object.fromEntries(Object.entries(LAYERS).map(([k, [u, o]]) => [k, 
 base.위성.addTo(map);
 L.control.layers(base, null, { position: 'bottomright' }).addTo(map);
 $('share').addEventListener('click', () => copy(location.href, '현장 지도 링크를 복사했습니다'));
+$('ar').href = `ar.html${location.search}`;
 
 let meDot = null;
 $('me').addEventListener('click', () => map.locate({ watch: true, enableHighAccuracy: true, setView: !meDot, maxZoom: 19 }));

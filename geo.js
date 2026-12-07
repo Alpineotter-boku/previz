@@ -164,12 +164,17 @@ export function sunTimes(day0, lat, lon) {
 // heading geo.north (north = (sin θ, 0, −cos θ), east = (cos θ, 0, sin θ)), ground.scale is metres per scene unit.
 // Flat-earth offsets: fine over a film set (well under 0.1 % error within a few km).
 
+/** A scene point in metres from the geo point: [east, north, up above the ground]. */
+export function sceneToEnu(p, geo, ground) {
+  const a = (ground && ground.anchor) || [0, 0], s = (ground && ground.scale) || 1, th = ((geo && geo.north) || 0) * Math.PI / 180;
+  const dx = (p[0] - a[0]) * s, dz = (p[2] - a[1]) * s;
+  return [dx * Math.cos(th) + dz * Math.sin(th), dx * Math.sin(th) - dz * Math.cos(th), (p[1] - ((ground && ground.y) || 0)) * s];
+}
+
 /** Latitude / longitude of a scene point, or null if the scene has no location. */
 export function sceneToGps(p, geo, ground) {
   if (!geo || !Number.isFinite(geo.lat)) return null;
-  const a = (ground && ground.anchor) || [0, 0], s = (ground && ground.scale) || 1, th = (geo.north || 0) * Math.PI / 180;
-  const dx = (p[0] - a[0]) * s, dz = (p[2] - a[1]) * s;
-  const north = dx * Math.sin(th) - dz * Math.cos(th), east = dx * Math.cos(th) + dz * Math.sin(th);
+  const [east, north] = sceneToEnu(p, geo, ground);
   const lat = geo.lat + north / 111320;
   return { lat, lon: geo.lon + east / (111320 * Math.cos(lat * Math.PI / 180)) };
 }

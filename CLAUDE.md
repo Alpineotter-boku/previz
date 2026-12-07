@@ -20,6 +20,7 @@ Talk to the owner in Korean; keep UI text Korean.
 | plan.js | 평면도 (P; side / quarter views were removed for now): orthographic top camera cut at a height, north up (turnable), pan / zoom; compass bottom left |
 | design.js | set design in the plan view: edit / add cameras (move, lock, boom, pan, tilt, aim handle), people (silhouette + blocking path), notes (text, arrow, ruler, area); click = drag, double-click = edit; Ctrl+Z / Ctrl+Shift+Z undo (people, notes, shot poses; not adding / deleting cameras) |
 | map.html · map.js · map.css | field map for the crew (Leaflet + Esri imagery, read only): cameras with view wedges, people, notes; Google / Naver links, copy coordinates |
+| ar.html · ar.js · ar.css | field AR for phones (Safari / Chrome, no app; from the field map): camera video + gyro / compass, design drawn at real size from a chosen standing spot (camera, person, text note, GPS); turning follows, walking does not; drag sideways = compass correction |
 | sun.js · geo.js | sun path overlay; GPS from original video/photo (read locally, never uploaded); NOAA sun position |
 | api.js · config.js | one API for both backends; config picks local (`''` on localhost) or the Worker |
 | server.py | local backend on http://localhost:8090 (`library/` folder, gitignored; `PREVIZ_LIB` points it elsewhere for tests) |
