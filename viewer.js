@@ -64,6 +64,10 @@ async function openScene() {
     lang: 'ko',
   });
   window.__viewer = viewer;
+  // no "gaming controls": WASD turns them on (and the browser remembers), then every click locks and hides the cursor
+  const noGaming = () => { if (viewer.state.gamingControls) queueMicrotask(() => { viewer.state.gamingControls = false; }); };
+  viewer.events.on('gamingControls:changed', noGaming); noGaming();
+  document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement && !viewer.state.gamingControls) document.exitPointerLock(); });   // the lock asked for before we turned it off
   viewer.app.on('update', findSplat);                              // the level goes on the splats as soon as they exist
   viewer.events.on('picker:ready', (pk) => { viewer.picker = pk; });   // not on the handle: shots.js picks the floor with it
   mountOverlays();
