@@ -492,7 +492,7 @@ def check_pass(pw, stored):
 
 
 def make_token(uid):
-    body = base64.b64encode(json.dumps({"u": uid, "exp": int(time.time() * 1000) + 30 * 86400000}).encode()).decode()
+    body = base64.b64encode(json.dumps({"u": uid, "exp": int(time.time() * 1000) + 12 * 3600000}).encode()).decode()
     return body + "." + hmac.new(_secret(), body.encode(), hashlib.sha256).hexdigest()
 
 

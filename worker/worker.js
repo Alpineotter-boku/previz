@@ -101,9 +101,9 @@ async function hmac(env, s) {
   const k = await crypto.subtle.importKey('raw', enc.encode(secret(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', k, enc.encode(s)));
 }
-/** a login token: { u, exp } signed; good for 30 days */
+/** a login token: { u, exp } signed; good for 12 hours */
 async function makeToken(env, uid) {
-  const body = btoa(JSON.stringify({ u: uid, exp: Date.now() + 30 * 864e5 }));
+  const body = btoa(JSON.stringify({ u: uid, exp: Date.now() + 12 * 3600e3 }));
   return `${body}.${await hmac(env, body)}`;
 }
 /** the approved account behind the request's token, or null */
