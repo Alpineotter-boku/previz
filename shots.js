@@ -324,13 +324,19 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   const PICK_HINT = { floor: '바닥을 클릭하세요', scale: '길이를 아는 두 점 중 첫 점을 클릭하세요', anchor: 'GPS 위치(촬영 시작 지점 등)를 클릭하세요',
     plane: '평평한 바닥의 서로 떨어진 세 곳을 차례로 클릭하세요 (1/3)', pillar: '기둥이나 벽 모서리의 아래쪽을 클릭하세요' };
   let pts = [];                        // levelling: the points clicked so far
+  const picked = () => (picking === 'scale' ? (firstPoint ? [firstPoint] : []) : picking ? pts : []);
   function startPick(kind) {
-    picking = kind; firstPoint = null; pts = [];
+    picking = kind; firstPoint = null; pts = []; mouse = null;
     root.classList.add('pv-picking');
     toast(`${PICK_HINT[kind]} (Esc: 취소)`);
   }
-  function stopPick() { picking = null; firstPoint = null; root.classList.remove('pv-picking'); }
-  let down = null;
+  function stopPick() { picking = null; firstPoint = null; pts = []; root.classList.remove('pv-picking'); redraw(); }
+  let down = null, mouse = null;      // mouse: the pointer over the canvas while picking, for the line to the next point
+  root.addEventListener('pointermove', (e) => {
+    if (!picking || !picked().length) return;
+    const r = canvas.getBoundingClientRect(); mouse = [e.clientX - r.left, e.clientY - r.top]; redraw();
+  });
+  root.addEventListener('pointerleave', () => { if (mouse) { mouse = null; redraw(); } });
   // ours before the viewer's (capture on its root), so a pick click does not also orbit or fly
   for (const t of ['pointerdown', 'pointerup', 'click', 'dblclick']) {
     root.addEventListener(t, (e) => {
@@ -350,14 +356,14 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     if (picking === 'floor') { stopPick(); return saveGround({ scale: 1, scale_set: false, ...(ground || {}), y: p[1] }); }
     if (picking === 'anchor') { stopPick(); return saveGround({ ...ground, anchor: [p[0], p[2]] }); }
     if (picking === 'plane' || picking === 'pillar') {
-      pts.push(p);
+      pts.push(p); redraw();
       if (picking === 'plane' && pts.length < 3) { toast(`다음 바닥 점을 클릭하세요 (${pts.length + 1}/3)`); return; }
       if (picking === 'pillar' && pts.length < 2) { toast('같은 기둥의 위쪽을 클릭하세요'); return; }
       const kind = picking, [a, b, c] = pts;
       stopPick();
       return previewLevel(kind, a, b, c);
     }
-    if (!firstPoint) { firstPoint = p; toast('이제 두 번째 점을 클릭하세요'); return; }
+    if (!firstPoint) { firstPoint = p; redraw(); toast('이제 두 번째 점을 클릭하세요'); return; }
     const units = Math.hypot(p[0] - firstPoint[0], p[1] - firstPoint[1], p[2] - firstPoint[2]);
     stopPick();
     const m = parseFloat(String(prompt('찍은 두 점 사이의 실제 거리 (m)', (units * scale()).toFixed(2)) || '').replace(',', '.'));
@@ -401,14 +407,13 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     if (!c) return;
     const rect = canvas.getBoundingClientRect(), W = rect.width, H = rect.height, dpr = Math.min(2, window.devicePixelRatio || 1);
     const m = c.getWorldTransform().data, cc = c.camera;
-    const key = [open, W, H, cc.fov, cc.orthoHeight, cc.projection, cc.projectionOffset?.x, cc.projectionOffset?.y, JSON.stringify(shots), active, ground?.y, ground?.scale, ...Array.from(m, (x) => x.toFixed(4))].join(',');
+    const key = [open, W, H, cc.fov, cc.orthoHeight, cc.projection, cc.projectionOffset?.x, cc.projectionOffset?.y, JSON.stringify(shots), JSON.stringify(picked()), mouse, active, ground?.y, ground?.scale, ...Array.from(m, (x) => x.toFixed(4))].join(',');
     if (key === lastKey) return;
     lastKey = key;
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
     const g = canvas.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
-    if (!open || !shots.length || !marks.cam) return;
     const pos = c.getPosition(), fw = c.forward, tmp = new pos.constructor(), out = new pos.constructor();
     const proj = (p) => {
       if ((p[0] - pos.x) * fw.x + (p[1] - pos.y) * fw.y + (p[2] - pos.z) * fw.z < 0.02) return null;
@@ -416,6 +421,18 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
       return [out.x, out.y];
     };
     const seg = (a, b) => { if (a && b) { g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); } };
+    // points clicked so far while picking (levelling, scale): numbered dots joined by a line (a triangle for the floor)
+    const pk = picked().map(proj);
+    if (pk.length) {
+      const m = picking && mouse;                                     // still picking: the next point follows the pointer
+      g.beginPath(); pk.forEach((a, i) => seg(a, pk[i + 1] || (pk.length === 3 ? pk[0] : null)));
+      if (m) { seg(pk[pk.length - 1], m); if (picking === 'plane' && pk.length === 2) seg(m, pk[0]); }
+      g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = 5; g.stroke();                          // dark edge: visible on any ground
+      g.strokeStyle = '#ffd54a'; g.lineWidth = 2.5; g.setLineDash([8, 5]); g.stroke(); g.setLineDash([]);
+      g.font = '800 12px Pretendard, -apple-system, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      pk.forEach((a, i) => { if (!a) return; g.fillStyle = '#ffd54a'; g.strokeStyle = '#111'; g.lineWidth = 2.5; g.beginPath(); g.arc(a[0], a[1], 10, 0, 7); g.fill(); g.stroke(); g.fillStyle = '#111'; g.fillText(String(i + 1), a[0], a[1] + 0.5); });
+    }
+    if (!open || !shots.length || !marks.cam) return;
     const text = (t, x, y, f, color) => { g.font = f; g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.6)'; g.strokeText(t, x, y); g.fillStyle = color; g.fillText(t, x, y); };
     const font = (px, w = 700) => `${w} ${px}px Pretendard, -apple-system, "Segoe UI", sans-serif`;
     const depth = 0.6 / scale();                                          // frame drawn 0.6 m in front of the lens
