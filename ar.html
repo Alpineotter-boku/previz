@@ -2,6 +2,10 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
+<!-- added to the home screen it opens with no Safari bars (iPhone Safari has no page fullscreen) -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>현장 AR — Previz</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
@@ -12,6 +16,7 @@
 <canvas id="ov"></canvas>
 <header class="a-top">
   <div class="a-title"><b id="name">불러오는 중…</b><span id="sub">현장 AR</span></div>
+  <button id="full" class="a-chip">전체화면</button>
   <button id="reset" class="a-chip" hidden>방향 초기화</button>
 </header>
 <div class="a-bottom">

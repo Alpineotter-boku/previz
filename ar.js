@@ -22,7 +22,7 @@ const ink = (hex) => { const v = parseInt(hex.slice(1), 16); return ((v >> 16) *
 const colorOf = (s) => s.color || COLORS[((parseInt(s.n, 10) || 1) - 1) % COLORS.length];
 const wrap = (d) => ((d % 360) + 540) % 360 - 180;           // degrees into -180..180
 let toastT = 0;
-function toast(t) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, 3000); }
+function toast(t, ms = 3000) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { el.hidden = true; }, ms); }
 
 // ------------------------------------------------------------------ small 3-vector / 3×3 helpers
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -114,6 +114,19 @@ async function start() {
 }
 $('go').addEventListener('click', start);
 $('reset').addEventListener('click', () => { userOff = 0; });
+
+// fullscreen: Android / iPad hide the browser bars; iPhone Safari allows it only for a video, so it says how to open as a home-screen app
+const standalone = navigator.standalone || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+$('full').hidden = standalone;
+$('full').addEventListener('click', () => {
+  const d = document, el = d.documentElement;
+  if (d.fullscreenElement || d.webkitFullscreenElement) { (d.exitFullscreen || d.webkitExitFullscreen).call(d); return; }
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (req) { Promise.resolve(req.call(el, { navigationUI: 'hide' })).catch(() => toast('전체화면을 열 수 없습니다')); return; }
+  toast('아이폰 사파리는 웹페이지 전체화면을 지원하지 않습니다. 공유 버튼 → 홈 화면에 추가 → 그 아이콘으로 열면 주소창 없이 꽉 찬 화면이 됩니다', 9000);
+});
+const fsLabel = () => { $('full').textContent = document.fullscreenElement || document.webkitFullscreenElement ? '전체화면 끝' : '전체화면'; };
+document.addEventListener('fullscreenchange', fsLabel); document.addEventListener('webkitfullscreenchange', fsLabel);
 
 // drag sideways: turn the drawing to match the real place
 let dragX = null;
