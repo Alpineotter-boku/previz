@@ -274,3 +274,10 @@ body.plan-on .compass { bottom: 70px; }
 @media (max-height: 500px) and (min-width: 641px) {
   .sun-panel, .shots { top: 58px; max-height: calc(100% - 134px); width: 300px; }
 }
+
+/* the bottom toolbar stays up: the viewer hides it after a few idle seconds, and on phones the first tap then
+   lands on the scene (and moves the view) instead of the button */
+#viewer .sse-controlsWrap.sse-faded-out, #viewer .sse-controlsWrap.sse-dimmed { visibility: visible; opacity: 1; }
+#fieldMap, #fieldAr { flex: 1 1 auto; width: auto; }
+#fieldAr { flex: 0 0 auto; background: #3d8a5c; }
+#fieldAr:hover { background: #4aa06c; }
