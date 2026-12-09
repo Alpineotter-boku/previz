@@ -88,7 +88,11 @@ python server.py            # any Python 3, no packages; then http://localhost:8
 - WASD puts the viewer in fly mode with pointer lock: clicks go to the canvas until Esc.
 - Never modify the owner's original PLY / video files; tests use hard links under `_test/` (gitignored).
 
-## Where things stand (2026-12-06)
+## Where things stand (2026-12-09)
+
+Done 2026-12-09 (live, checked by the owner): 장면 보정 panel (folding menus, red north arrow dragged on the floor, opens
+together with the sun panel), cut list cleaned up, turning with the mouse while moving with WASD.
+Not checked: dragging the north arrow by touch on a phone.
 
 Done and live:
 - PlayCanvas switch (LOD/SOG streaming); Gangnam 8.7M splats: 2 GB PLY → 203 MB, converted in ~2 min, ~48 fps on Intel Xe.
