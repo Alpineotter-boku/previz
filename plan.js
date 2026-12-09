@@ -4,7 +4,7 @@
 // is above it (sky, tree tops, ceilings) is behind it and not drawn. North up by default, turn in 15° steps.
 // (Side and quarter views were tried and taken out for now: see git history, "Side and quarter views".)
 // Drag to pan, wheel / pinch to zoom. Clicks and drags go first to the set-design tools (design.js, setHandler).
-// Compass: bottom left, always; N points to the scene's north (sun path: 위치 · 북쪽 맞추기).
+// Compass: bottom left, always; N points to the scene's north (장면 보정 panel, sun.js).
 import { PROJECTION_ORTHOGRAPHIC, PROJECTION_PERSPECTIVE } from 'playcanvas';
 
 const RAD = Math.PI / 180;
@@ -47,7 +47,7 @@ export function createPlan({ root, ui, bar, id, getViewer, getCam, getGeo, getGr
   q('#planR').addEventListener('click', () => turn(VIEWS[st.view].step));
   q('#planN').addEventListener('click', () => { st.rot = 0; save(); refreshBar(); kick(); });
   q('#planCut').addEventListener('input', (e) => { st.cut[st.view] = +e.target.value; save(); refreshBar(); kick(); });
-  compass.addEventListener('click', () => { if (on) { st.rot = 0; save(); refreshBar(); kick(); } else if (!northSet()) toast('해 동선 → 위치 · 북쪽 맞추기에서 북쪽을 정하면 나침반이 맞습니다'); });
+  compass.addEventListener('click', () => { if (on) { st.rot = 0; save(); refreshBar(); kick(); } else if (!northSet()) toast('장면 보정 → 북쪽에서 북쪽을 정하면 나침반이 맞습니다'); });
   for (const t of ['keydown', 'keyup']) panel.addEventListener(t, (e) => e.stopPropagation());
 
   const northSet = () => !!getGeo()?.north_set;
@@ -122,7 +122,7 @@ export function createPlan({ root, ui, bar, id, getViewer, getCam, getGeo, getGr
       lastBearing = bearing;
       rose.setAttribute('transform', `rotate(${-bearing})`);
       compass.classList.toggle('unset', !northSet());
-      compass.title = northSet() ? `보는 방향 ${(((bearing % 360) + 360) % 360).toFixed(0)}°` : '북쪽을 아직 맞추지 않았습니다 (해 동선 → 위치 · 북쪽 맞추기)';
+      compass.title = northSet() ? `보는 방향 ${(((bearing % 360) + 360) % 360).toFixed(0)}°` : '북쪽을 아직 맞추지 않았습니다 (장면 보정 → 북쪽)';
     }
   }
 

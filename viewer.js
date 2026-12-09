@@ -67,7 +67,9 @@ async function openScene() {
   // no "gaming controls": WASD turns them on (and the browser remembers), then every click locks and hides the cursor
   const noGaming = () => { if (viewer.state.gamingControls) queueMicrotask(() => { viewer.state.gamingControls = false; }); };
   viewer.events.on('gamingControls:changed', noGaming); noGaming();
-  document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement && !viewer.state.gamingControls) document.exitPointerLock(); });   // the lock asked for before we turned it off
+  // never lock the pointer: each WASD keydown turns gaming controls on for a moment and its lock request would end
+  // the mouse drag in progress (lost pointer capture), so you could not turn while moving with the button held
+  viewer.app.graphicsDevice.canvas.requestPointerLock = () => {};
   viewer.app.on('update', findSplat);                              // the level goes on the splats as soon as they exist
   viewer.events.on('picker:ready', (pk) => { viewer.picker = pk; });   // not on the handle: shots.js picks the floor with it
   mountOverlays();
@@ -163,14 +165,15 @@ function mountOverlays() {
     getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canDesign, getGeo: () => sun.geo,
     linkParams: () => ({ d: dOwner || '', k: dKey || doc?.share?.key || '' }),
     cam: { state: camState, enter: enterCam, layout: layoutCam, currentView, flash, renderPose },
-    drawPeople: (g, proj) => design?.drawPeople(g, proj), marks, setLevel,
+    drawPeople: (g, proj) => design?.drawPeople(g, proj), marks, setLevel, calib: sun.calib,
   });
   window.__shots = shots;
   // phones: one floating panel at a time (viewer.css "phones"), and the shot list waits for a tap
   const phone = () => matchMedia('(max-width: 640px), (max-height: 500px)').matches;
   if (phone()) shots.setOpen(false);
   $('sunBtn').addEventListener('click', () => { if (phone() && sun.on) shots.setOpen(false); });
-  $('shotsBtn').addEventListener('click', () => { if (phone() && shots.open) sun.toggle(false); });
+  $('calibBtn').addEventListener('click', () => { if (phone() && sun.calibOpen) shots.setOpen(false); });
+  $('shotsBtn').addEventListener('click', () => { if (phone() && shots.open) { sun.toggle(false); sun.setCalib(false); } });
   plan = createPlan({
     root, ui, bar: group, id, toast, getViewer: () => viewer, getCam: () => camEntity, getGeo: () => sun.geo, getGround: () => shots.ground,
     onEnter: () => { exitCam(); if (sun.on) sun.toggle(false); },
@@ -224,7 +227,9 @@ function renderDesignBar() {
   const who = doc ? (doc.is_owner ? '내 설계' : `${esc(doc.owner_name)}${doc.owner_role ? ` · ${esc(doc.owner_role)}` : ''}의 설계`) : '설계 없음';
   bar.innerHTML = `<span>${who}${doc && !doc.can_edit ? ' <em>보기 전용</em>' : ''}</span>`
     + (me ? '<button data-a="list">설계 바꾸기 ▾</button>' : '')
-    + (doc?.is_owner ? '<button data-a="share">공유</button>' : '');
+    + (doc?.is_owner ? '<button data-a="share">공유</button>' : '')
+    + '<button data-a="map" title="모든 카메라 위치를 위성지도에 표시합니다. 링크를 스태프와 공유하세요">현장 지도</button>'
+    + '<button data-a="ar" title="휴대폰 카메라 화면에 설계(카메라 · 인물 · 메모)를 겹쳐 봅니다">현장 AR</button>';
   bar.hidden = false;
 }
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -247,6 +252,7 @@ $('designBar').addEventListener('click', async (e) => {
     pop.hidden = !pop.hidden;
   }
   if (a === 'share') openShare();
+  if (a === 'map' || a === 'ar') shots?.openField(`${a}.html`);
 });
 document.addEventListener('pointerdown', (e) => { const p = $('designList'); if (!p.hidden && !p.contains(e.target) && !$('designBar').contains(e.target)) p.hidden = true; });
 function openShare() {

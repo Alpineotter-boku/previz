@@ -28,7 +28,7 @@ const colorOf = (s) => s.color || COLORS[((parseInt(s.n, 10) || 1) - 1) % COLORS
 const ink = (hex) => { const v = parseInt(hex.slice(1), 16); return ((v >> 16) * 299 + ((v >> 8) & 255) * 587 + (v & 255) * 114) / 1000 > 150 ? '#111' : '#fff'; };
 const ymdhm = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
 
-export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, getGeo, canWrite, cam, drawPeople, marks, linkParams, setLevel }) {
+export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, getCam, getGeo, canWrite, cam, drawPeople, marks, linkParams, setLevel, calib }) {
   let shots = Array.isArray(meta.shots) ? meta.shots.slice() : [];
   let ground = meta.ground || null;
   let open = false, active = null, editing = null, busy = false, picking = null, firstPoint = null, lastKey = '';
@@ -43,15 +43,20 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   panel.innerHTML = `
     <div class="shots-head"><b>컷</b><span id="shotsCount"></span><button class="sun-x" title="닫기" aria-label="닫기">✕</button></div>
     <ol id="shotsList" class="shots-list"></ol>
-    <p id="shotsEmpty" class="shots-empty">카메라 모드(C)에서 셔터를 누르면<br>지금 앵글이 번호와 함께 저장됩니다.</p>
-    <div class="shots-ground">
-      <p id="groundInfo"></p>
-      <div class="shots-row"><button id="fieldMap" class="sun-btn" title="모든 카메라 위치를 위성지도에 표시합니다. 링크를 스태프와 공유하세요">현장 지도 열기 · 링크 복사</button><button id="fieldAr" class="sun-btn" title="휴대폰 카메라 화면에 설계(카메라 · 인물 · 메모)를 겹쳐 봅니다">현장 AR</button></div>
-      <div class="shots-row" id="groundBtns"><button id="floorBtn" class="sun-chip">바닥 찍기</button><button id="scaleBtn" class="sun-chip">거리 맞추기</button><button id="anchorBtn" class="sun-chip" title="GPS 위치(촬영을 시작한 곳 등)에 해당하는 지점을 찍습니다">GPS 기준점</button></div>
-      <div class="shots-row" id="levelBtns"><button id="planeBtn" class="sun-chip" title="평평한 바닥 세 곳을 찍으면 그 면이 수평이 되도록 장면을 돌립니다">수평: 바닥 3점</button><button id="pillarBtn" class="sun-chip" title="기둥·벽 모서리의 아래와 위를 찍으면 그 선이 수직이 되도록 장면을 돌립니다">수평: 기둥 2점</button></div>
-    </div>`;
+    <p id="shotsEmpty" class="shots-empty">카메라 모드(C)에서 셔터를 누르면<br>지금 앵글이 번호와 함께 저장됩니다.</p>`;
   root.appendChild(panel);
-  const q = (s) => panel.querySelector(s);
+  // the floor, scale, level and GPS anchor are set in the 장면 보정 panel (sun.js), not with the shots
+  calib.querySelector('#calibGround').innerHTML = `
+    <p id="groundInfo" class="sun-note"></p>
+    <div class="sun-setup"><p class="sun-step">수평 맞추기</p>
+      <div class="shots-row" id="levelBtns"><button id="planeBtn" class="sun-chip" title="평평한 바닥 세 곳을 찍으면 그 면이 수평이 되도록 장면을 돌립니다">수평: 바닥 3점</button><button id="pillarBtn" class="sun-chip" title="기둥·벽 모서리의 아래와 위를 찍으면 그 선이 수직이 되도록 장면을 돌립니다">수평: 기둥 2점</button></div></div>
+    <div class="sun-setup"><p class="sun-step">바닥 · 거리</p>
+      <div class="shots-row" id="groundBtns"><button id="floorBtn" class="sun-chip">바닥 찍기</button><button id="scaleBtn" class="sun-chip">거리 맞추기</button></div></div>`;
+  calib.querySelector('#calibAnchor').innerHTML = `
+    <div class="sun-setup"><p class="sun-step">GPS 기준점</p>
+      <p class="sun-note">위의 위도·경도가 장면의 어느 지점인지 찍습니다 (촬영을 시작한 곳 등). 안 찍으면 장면 원점.</p>
+      <div class="shots-row" id="anchorRow"><button id="anchorBtn" class="sun-chip" title="GPS 위치(촬영을 시작한 곳 등)에 해당하는 지점을 찍습니다">기준점 찍기</button></div></div>`;
+  const q = (s) => panel.querySelector(s) || calib.querySelector(s);
   for (const t of ['keydown', 'keyup']) panel.addEventListener(t, (e) => { if (e.target.tagName === 'INPUT') e.stopPropagation(); });
   const shutter = document.createElement('button');
   shutter.className = 'shutter'; shutter.title = '이 앵글 저장 (Enter)'; shutter.setAttribute('aria-label', '이 앵글 저장');
@@ -68,11 +73,9 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   q('#anchorBtn').addEventListener('click', () => startPick('anchor'));
   q('#planeBtn').addEventListener('click', () => startPick('plane'));
   q('#pillarBtn').addEventListener('click', () => startPick('pillar'));
-  q('#fieldMap').addEventListener('click', () => openField('map.html'));
-  q('#fieldAr').addEventListener('click', () => openField('ar.html'));
   /** the field map or field AR for this design, in a new tab (the map's link is also copied for the crew) */
   function openField(page) {
-    if (!gpsOf([0, 0, 0])) { toast('장면의 위도·경도가 아직 없습니다: 해 동선 → 1. 위치에서 한 번만 정해 주세요'); return; }
+    if (!gpsOf([0, 0, 0])) { toast('장면의 위도·경도가 아직 없습니다: 장면 보정 → 위치에서 한 번만 정해 주세요'); return; }
     const u = new URL(page, location.href); u.search = '';
     u.searchParams.set('id', id);
     const lp = linkParams();
@@ -143,7 +146,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     q('#groundInfo').innerHTML = !ground ? '높이 기준: <b>바닥 미지정</b> — 바닥을 한 번 찍으면 카메라 높이가 표시됩니다.'
       : `높이 기준: 바닥 지정됨 · ${ground.scale_set ? `축척 맞춤 (장면 1 = ${(+ground.scale).toPrecision(3)} m)` : '장면 단위 = m (실제와 다르면 거리 맞추기)'}`
         + (ground.anchor ? ' · GPS 기준점 지정됨' : '') + (ground.level ? ` · 수평 보정 ${qAngle(ground.level).toFixed(1)}°` : '');
-    q('#groundBtns').hidden = q('#levelBtns').hidden = !w;
+    q('#groundBtns').hidden = q('#levelBtns').hidden = q('#anchorRow').hidden = !w;
     q('#scaleBtn').disabled = q('#anchorBtn').disabled = !ground;
   }
 
@@ -319,7 +322,7 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   }
   function openMap(s) {
     const p = gpsOf(s.eye);
-    if (!p) { toast('장면의 위도·경도가 아직 없습니다: 해 동선 → 1. 위치에서 한 번만 정해 주세요'); return; }
+    if (!p) { toast('장면의 위도·경도가 아직 없습니다: 장면 보정 → 위치에서 한 번만 정해 주세요'); return; }
     window.open(googleMapsUrl(p.lat, p.lon), '_blank', 'noopener');      // phones: the Google Maps app when installed
   }
 
@@ -497,6 +500,6 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
     draw, snap, setOpen, redraw, refresh: () => { renderList(); redraw(); },
     get open() { return open; }, get picking() { return !!picking; }, get ground() { return ground; },
     get list() { return shots; }, get active() { return active; }, set active(v) { active = v; renderList(); redraw(); },
-    update, add, go, colorOf, height, gpsOf, bearing: (s) => sceneBearing(sub(s.target, s.eye), getGeo()),
+    update, add, go, openField, colorOf, height, gpsOf, bearing: (s) => sceneBearing(sub(s.target, s.eye), getGeo()),
   };
 }

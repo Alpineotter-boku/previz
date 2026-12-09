@@ -173,7 +173,6 @@ body.cam-compact .compass { display: none; }
 
 .shot-meta .shot-copy { font-size: 12px; font-weight: 650; padding: 1px 5px; border-radius: 3px; background: rgba(255,255,255,.1); color: rgba(255,255,255,.8); }
 .shot-meta .lock { font-style: normal; color: #ffcf4a; font-size: 8px; margin-right: 4px; vertical-align: 2px; }
-#fieldMap { margin-bottom: 6px; font-size: 13.5px; padding: 8px; }
 
 /* set design (plan view): drawing under the shot markers, tools down the left, a panel next to the selection */
 .design-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
@@ -278,6 +277,6 @@ body.plan-on .compass { bottom: 70px; }
 /* the bottom toolbar stays up: the viewer hides it after a few idle seconds, and on phones the first tap then
    lands on the scene (and moves the view) instead of the button */
 #viewer .sse-controlsWrap.sse-faded-out, #viewer .sse-controlsWrap.sse-dimmed { visibility: visible; opacity: 1; }
-#fieldMap, #fieldAr { flex: 1 1 auto; width: auto; }
-#fieldAr { flex: 0 0 auto; background: #3d8a5c; }
-#fieldAr:hover { background: #4aa06c; }
+.design-bar button[data-a="ar"] { background: #3d8a5c; }
+.design-bar button[data-a="ar"]:hover { background: #4aa06c; }
+#groundInfo b { color: #ffcf4a; font-weight: 650; }

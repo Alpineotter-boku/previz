@@ -11,6 +11,7 @@ const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const norm180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
 
+const CALIB_ICON = '<svg viewBox="0 0 20 20"><path d="M2 14h16M4 14v-2M7 14v-3M10 14v-2M13 14v-3M16 14v-2"/><path d="M5 6.5h10"/><circle cx="10" cy="6.5" r="1.6"/></svg>';
 const ICON = '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.4"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7"/></svg>';
 
 export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, canWrite, toast }) {
@@ -36,23 +37,44 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
         <button id="sunNow" class="sun-chip">지금</button><button id="sunShot" class="sun-chip" hidden>촬영 시각</button></div>
       <input type="range" id="sunTime" min="0" max="1439" step="5" aria-label="시각">
       <div id="sunInfo" class="sun-info"></div>
-    </div>
-    <details id="sunSetup" class="sun-setup">
-      <summary>위치 · 북쪽 맞추기</summary>
-      <p class="sun-step">1. 위치</p>
+    </div>`;
+  root.appendChild(panel);
+  // 장면 보정: what sets the scene (PLY) itself to the real place. Location and north live here; shots.js adds level,
+  // floor, scale and the GPS anchor into the two slots
+  const calib = document.createElement('div');
+  calib.className = 'sun-panel calib-panel'; calib.hidden = true;
+  calib.innerHTML = `
+    <div class="sun-head"><b>장면 보정</b><span>장면을 실제 장소에 맞춥니다</span><button class="sun-x" title="닫기" aria-label="닫기">✕</button></div>
+    <div id="calibGround"></div>
+    <div class="sun-setup">
+      <p class="sun-step">위치 (위도 · 경도)</p>
       <label class="sun-btn">원본 영상·사진에서 GPS 읽기<input type="file" id="sunFile" hidden
         accept=".insv,.insp,.mp4,.mov,.m4v,.jpg,.jpeg,.heic,.heif,.dng,video/*,image/*"></label>
       <p class="sun-note">파일은 올라가지 않습니다. 이 브라우저에서 GPS 값만 읽고, 위도·경도만 저장합니다.</p>
       <div class="sun-row"><input id="sunLatLon" placeholder="또는 위도, 경도 (예: 37.5447, 127.0385)"><button id="sunLL" class="sun-chip">적용</button></div>
-      <p class="sun-step">2. 북쪽</p>
+    </div>
+    <div class="sun-setup">
+      <p class="sun-step">북쪽</p>
       <p class="sun-note">장면에서 북쪽을 바라본 뒤 누르세요 (지도에서 남북 방향인 길이나 건물 면을 기준으로). 그다음 아래 막대로 미세 조정.</p>
       <button id="sunNorthHere" class="sun-btn">지금 보는 방향을 북쪽으로</button>
       <div class="sun-row"><input type="range" id="sunNorth" min="-180" max="180" step="0.5" aria-label="북쪽 방향"><span id="sunNorthVal" class="sun-val"></span></div>
-    </details>`;
-  root.appendChild(panel);
-  const q = (s) => panel.querySelector(s);
-  // keys typed in the panel are not camera moves
-  for (const t of ['keydown', 'keyup']) panel.addEventListener(t, (e) => e.stopPropagation());
+    </div>
+    <div id="calibAnchor"></div>`;
+  root.appendChild(calib);
+  const q = (s) => panel.querySelector(s) || calib.querySelector(s);
+  // keys typed in the panels are not camera moves
+  for (const el of [panel, calib]) for (const t of ['keydown', 'keyup']) el.addEventListener(t, (e) => e.stopPropagation());
+  const calibBtn = document.createElement('button');
+  calibBtn.className = 'sse-controlButton pv-btn'; calibBtn.id = 'calibBtn'; calibBtn.title = '장면 보정 (수평 · 바닥 · 거리 · 위치 · 북쪽)'; calibBtn.innerHTML = CALIB_ICON;
+  bar.appendChild(calibBtn);
+  calibBtn.addEventListener('click', () => setCalib(calib.hidden));
+  calib.querySelector('.sun-x').addEventListener('click', () => setCalib(false));
+  /** one of the two top-right panels at a time */
+  function setCalib(v) {
+    if (v && on) toggle(false);
+    calib.hidden = !v; calibBtn.classList.toggle('pv-on', v);
+    if (v) refresh();
+  }
 
   const btn = document.createElement('button');
   btn.className = 'sse-controlButton pv-btn'; btn.id = 'sunBtn'; btn.title = '해 동선'; btn.innerHTML = ICON;
@@ -102,6 +124,7 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
     if (Math.hypot(f.x, f.z) < 0.2) { toast('수평에 가깝게 바라본 뒤 눌러 주세요'); return; }
     setGeo({ north: +(Math.atan2(f.x, -f.z) / RAD).toFixed(1), north_set: true });
   });
+  q('#sunInfo').addEventListener('click', (e) => { if (e.target.closest('[data-calib]')) setCalib(true); });
   q('#sunNorth').addEventListener('input', (e) => setGeo({ north: +e.target.value, north_set: true }));
 
   // ---------------------------------------------------------------- panel text
@@ -117,8 +140,7 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
     q('#sunNorth').value = geo ? norm180(geo.north || 0) : 0;
     q('#sunNorthVal').textContent = geo && geo.north_set ? `${norm180(geo.north).toFixed(1)}°` : '맞추지 않음';
     if (!has) {
-      q('#sunInfo').innerHTML = '<span class="sun-warn">위치를 먼저 정해 주세요 (아래 위치 · 북쪽 맞추기)</span>';
-      q('#sunSetup').open = true;
+      q('#sunInfo').innerHTML = '<span class="sun-warn">위치를 먼저 정해 주세요</span> <button class="sun-chip" data-calib>장면 보정 열기</button>';
     } else {
       const p = sunPos(moment(), geo.lat, geo.lon), t = sunTimes(dayStart(), geo.lat, geo.lon);
       const sun = p.el > -0.833 ? `방위 ${p.az.toFixed(0)}° · 고도 ${p.el.toFixed(1)}°` : '해가 진 시각';
@@ -238,11 +260,12 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
   // ---------------------------------------------------------------- on / off
   function toggle(force) {
     on = force === undefined ? !on : force;
+    if (on) setCalib(false);
     panel.hidden = !on; canvas.hidden = !on;
     btn.classList.toggle('pv-on', on);
     if (on) refresh(); else { request(); }
   }
   window.addEventListener('resize', () => { dirty = true; request(); });
 
-  return { draw, toggle, fromFile, get on() { return on; }, get geo() { return geo; } };
+  return { draw, toggle, fromFile, calib, setCalib, get calibOpen() { return !calib.hidden; }, get on() { return on; }, get geo() { return geo; } };
 }

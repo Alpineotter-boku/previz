@@ -56,7 +56,7 @@ async function load() {
   document.title = `${meta.name} — 현장 AR`;
   $('name').textContent = meta.name;
   geo = meta.geo; ground = meta.ground || null;
-  if (!geo || !Number.isFinite(geo.lat)) { $('sub').textContent = '장면의 위도·경도가 아직 없습니다 (뷰어 → 해 동선 → 1. 위치에서 한 번만 정하면 됩니다)'; return; }
+  if (!geo || !Number.isFinite(geo.lat)) { $('sub').textContent = '장면의 위도·경도가 아직 없습니다 (뷰어 → 장면 보정 → 위치에서 한 번만 정하면 됩니다)'; return; }
   if (!geo.north_set) toast('북쪽이 아직 맞춰지지 않은 장면입니다. 방향이 크게 틀릴 수 있습니다');
   if (dOwner) { try { design = Object.assign(design, await api.getDesign(id, dOwner, dKey)); } catch (e) { toast(e.status === 403 ? '이 설계를 볼 권한이 없습니다' : '설계를 불러오지 못했습니다'); } }
   const lv = levelDesign(design, ground?.level); if (lv) Object.assign(design, lv);   // drawn before the scene was levelled
