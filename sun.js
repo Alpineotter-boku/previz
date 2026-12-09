@@ -57,6 +57,7 @@ export function createSun({ root, ui, bar, getViewer, getCam, getGround, meta, i
       <summary>북쪽<span id="northSum"></span></summary>
       <p class="sun-note">바닥의 <b class="north-red">빨간 화살표</b>가 지금 북쪽입니다. 화살표를 끌어 돌리거나, 북쪽을 바라본 뒤 아래 버튼을 누르세요 (지도에서 남북 방향인 길이나 건물 면을 기준으로). 막대로 미세 조정.</p>
       <button id="sunNorthHere" class="sun-btn">지금 보는 방향을 북쪽으로</button>
+      <div class="sun-row"><button id="northSun" class="sun-chip" title="해의 길을 보면서 북쪽을 맞춥니다">해 동선 같이 보기</button></div>
       <div class="sun-row"><input type="range" id="sunNorth" min="-180" max="180" step="0.5" aria-label="북쪽 방향"><span id="sunNorthVal" class="sun-val"></span></div>
     </details>
     <div id="calibAnchor"></div>`;
@@ -69,12 +70,18 @@ export function createSun({ root, ui, bar, getViewer, getCam, getGround, meta, i
   bar.appendChild(calibBtn);
   calibBtn.addEventListener('click', () => setCalib(calib.hidden));
   calib.querySelector('.sun-x').addEventListener('click', () => setCalib(false));
-  /** one of the two top-right panels at a time */
+  // both top-right panels at once, 장면 보정 under the sun panel (north is set to read the sun); one at a time on phones
+  const narrow = () => matchMedia('(max-width: 900px), (max-height: 500px)').matches;
+  function layout() {
+    const both = on && !calib.hidden, top = panel.offsetTop + panel.offsetHeight + 8;
+    calib.style.top = both ? top + 'px' : ''; calib.style.maxHeight = both ? 'calc(100% - ' + (top + 80) + 'px)' : '';
+    q('#northSun').textContent = on ? '해 동선 끄기' : '해 동선 같이 보기';
+  }
   function setCalib(v) {
-    if (v && on) toggle(false);
+    if (v && on && narrow()) toggle(false);
     calib.hidden = !v; calibBtn.classList.toggle('pv-on', v);
     if (v) refresh();
-    showCanvas();
+    showCanvas(); layout();
   }
   // the red north arrow on the floor: while the 북쪽 menu is open
   const northSec = calib.querySelector('#northSec');
@@ -130,6 +137,7 @@ export function createSun({ root, ui, bar, getViewer, getCam, getGround, meta, i
     if (Math.hypot(f.x, f.z) < 0.2) { toast('수평에 가깝게 바라본 뒤 눌러 주세요'); return; }
     setGeo({ north: +(Math.atan2(f.x, -f.z) / RAD).toFixed(1), north_set: true });
   });
+  q('#northSun').addEventListener('click', () => toggle());
   q('#sunInfo').addEventListener('click', (e) => { if (e.target.closest('[data-calib]')) setCalib(true); });
   q('#sunNorth').addEventListener('input', (e) => setGeo({ north: +e.target.value, north_set: true }));
 
@@ -155,7 +163,7 @@ export function createSun({ root, ui, bar, getViewer, getCam, getGround, meta, i
       q('#sunInfo').innerHTML = `일출 ${t.rise ? hm(t.rise) : '—'} · 일몰 ${t.set ? hm(t.set) : '—'} · <b>${sun}</b>`
         + (geo.north_set ? '' : '<br><span class="sun-warn">북쪽을 아직 맞추지 않아 방향이 틀릴 수 있습니다</span>');
     }
-    dirty = true; request();
+    dirty = true; request(); layout();
   }
 
   // ---------------------------------------------------------------- drawing
@@ -343,9 +351,9 @@ export function createSun({ root, ui, bar, getViewer, getCam, getGround, meta, i
   // ---------------------------------------------------------------- on / off
   function toggle(force) {
     on = force === undefined ? !on : force;
-    if (on) setCalib(false);
+    if (on && narrow()) setCalib(false);
     panel.hidden = !on; showCanvas();
-    btn.classList.toggle('pv-on', on);
+    btn.classList.toggle('pv-on', on); layout();
     if (on) refresh(); else { request(); }
   }
   window.addEventListener('resize', () => { dirty = true; request(); });
