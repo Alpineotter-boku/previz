@@ -47,15 +47,16 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
   root.appendChild(panel);
   // the floor, scale, level and GPS anchor are set in the 장면 보정 panel (sun.js), not with the shots
   calib.querySelector('#calibGround').innerHTML = `
-    <p id="groundInfo" class="sun-note"></p>
-    <div class="sun-setup"><p class="sun-step">수평 맞추기</p>
-      <div class="shots-row" id="levelBtns"><button id="planeBtn" class="sun-chip" title="평평한 바닥 세 곳을 찍으면 그 면이 수평이 되도록 장면을 돌립니다">수평: 바닥 3점</button><button id="pillarBtn" class="sun-chip" title="기둥·벽 모서리의 아래와 위를 찍으면 그 선이 수직이 되도록 장면을 돌립니다">수평: 기둥 2점</button></div></div>
-    <div class="sun-setup"><p class="sun-step">바닥 · 거리</p>
-      <div class="shots-row" id="groundBtns"><button id="floorBtn" class="sun-chip">바닥 찍기</button><button id="scaleBtn" class="sun-chip">거리 맞추기</button></div></div>`;
+    <details name="calib" class="sun-setup"><summary>수평 맞추기<span id="levelSum"></span></summary>
+      <p class="sun-note">기울게 찍힌 장면을 바로 세웁니다. 찍은 점은 미리 보여 준 뒤 저장합니다.</p>
+      <div class="shots-row" id="levelBtns"><button id="planeBtn" class="sun-chip" title="평평한 바닥 세 곳을 찍으면 그 면이 수평이 되도록 장면을 돌립니다">수평: 바닥 3점</button><button id="pillarBtn" class="sun-chip" title="기둥·벽 모서리의 아래와 위를 찍으면 그 선이 수직이 되도록 장면을 돌립니다">수평: 기둥 2점</button></div></details>
+    <details name="calib" class="sun-setup"><summary>바닥 · 거리<span id="floorSum"></span></summary>
+      <p id="groundInfo" class="sun-note"></p>
+      <div class="shots-row" id="groundBtns"><button id="floorBtn" class="sun-chip">바닥 찍기</button><button id="scaleBtn" class="sun-chip">거리 맞추기</button></div></details>`;
   calib.querySelector('#calibAnchor').innerHTML = `
-    <div class="sun-setup"><p class="sun-step">GPS 기준점</p>
+    <details name="calib" class="sun-setup"><summary>GPS 기준점<span id="anchorSum"></span></summary>
       <p class="sun-note">위의 위도·경도가 장면의 어느 지점인지 찍습니다 (촬영을 시작한 곳 등). 안 찍으면 장면 원점.</p>
-      <div class="shots-row" id="anchorRow"><button id="anchorBtn" class="sun-chip" title="GPS 위치(촬영을 시작한 곳 등)에 해당하는 지점을 찍습니다">기준점 찍기</button></div></div>`;
+      <div class="shots-row" id="anchorRow"><button id="anchorBtn" class="sun-chip" title="GPS 위치(촬영을 시작한 곳 등)에 해당하는 지점을 찍습니다">기준점 찍기</button></div></details>`;
   const q = (s) => panel.querySelector(s) || calib.querySelector(s);
   for (const t of ['keydown', 'keyup']) panel.addEventListener(t, (e) => { if (e.target.tagName === 'INPUT') e.stopPropagation(); });
   const shutter = document.createElement('button');
@@ -144,8 +145,11 @@ export function createShots({ root, ui, bar, meta, id, api, toast, getViewer, ge
       </li>`;
     }).join('');
     q('#groundInfo').innerHTML = !ground ? '높이 기준: <b>바닥 미지정</b> — 바닥을 한 번 찍으면 카메라 높이가 표시됩니다.'
-      : `높이 기준: 바닥 지정됨 · ${ground.scale_set ? `축척 맞춤 (장면 1 = ${(+ground.scale).toPrecision(3)} m)` : '장면 단위 = m (실제와 다르면 거리 맞추기)'}`
-        + (ground.anchor ? ' · GPS 기준점 지정됨' : '') + (ground.level ? ` · 수평 보정 ${qAngle(ground.level).toFixed(1)}°` : '');
+      : `높이 기준: 바닥 지정됨 · ${ground.scale_set ? `축척 맞춤 (장면 1 = ${(+ground.scale).toPrecision(3)} m)` : '장면 단위 = m (실제와 다르면 거리 맞추기)'}`;
+    // menu titles show where each stands, so the closed menus still tell it
+    q('#levelSum').textContent = ground?.level ? `${qAngle(ground.level).toFixed(1)}° 보정됨` : '안 함';
+    q('#floorSum').textContent = !ground ? '바닥 미지정' : ground.scale_set ? '바닥 · 축척 맞춤' : '바닥 지정됨';
+    q('#anchorSum').textContent = ground?.anchor ? '지정됨' : '장면 원점';
     q('#groundBtns').hidden = q('#levelBtns').hidden = q('#anchorRow').hidden = !w;
     q('#scaleBtn').disabled = q('#anchorBtn').disabled = !ground;
   }

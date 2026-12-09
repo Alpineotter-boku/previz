@@ -157,7 +157,7 @@ function mountOverlays() {
   };
   sun = createSun({
     root, ui, bar: group, meta, id, api, toast,
-    getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite,
+    getViewer: () => viewer, getCam: () => camEntity, canWrite: () => canWrite, getGround: () => shots?.ground,
   });
   window.__sun = sun;
   shots = createShots({

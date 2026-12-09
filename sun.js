@@ -14,7 +14,7 @@ const norm180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
 const CALIB_ICON = '<svg viewBox="0 0 20 20"><path d="M2 14h16M4 14v-2M7 14v-3M10 14v-2M13 14v-3M16 14v-2"/><path d="M5 6.5h10"/><circle cx="10" cy="6.5" r="1.6"/></svg>';
 const ICON = '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.4"/><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7"/></svg>';
 
-export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, canWrite, toast }) {
+export function createSun({ root, ui, bar, getViewer, getCam, getGround, meta, id, api, canWrite, toast }) {
   // ---------------------------------------------------------------- state
   const local = JSON.parse(localStorage.getItem(`previz:geo:${id}`) || 'null');
   let geo = meta.geo || local || null;                    // { lat, lon, north, north_set, date, time, source }
@@ -46,19 +46,19 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
   calib.innerHTML = `
     <div class="sun-head"><b>장면 보정</b><span>장면을 실제 장소에 맞춥니다</span><button class="sun-x" title="닫기" aria-label="닫기">✕</button></div>
     <div id="calibGround"></div>
-    <div class="sun-setup">
-      <p class="sun-step">위치 (위도 · 경도)</p>
+    <details name="calib" class="sun-setup">
+      <summary>위치 (위도 · 경도)<span id="locSum"></span></summary>
       <label class="sun-btn">원본 영상·사진에서 GPS 읽기<input type="file" id="sunFile" hidden
         accept=".insv,.insp,.mp4,.mov,.m4v,.jpg,.jpeg,.heic,.heif,.dng,video/*,image/*"></label>
       <p class="sun-note">파일은 올라가지 않습니다. 이 브라우저에서 GPS 값만 읽고, 위도·경도만 저장합니다.</p>
       <div class="sun-row"><input id="sunLatLon" placeholder="또는 위도, 경도 (예: 37.5447, 127.0385)"><button id="sunLL" class="sun-chip">적용</button></div>
-    </div>
-    <div class="sun-setup">
-      <p class="sun-step">북쪽</p>
-      <p class="sun-note">장면에서 북쪽을 바라본 뒤 누르세요 (지도에서 남북 방향인 길이나 건물 면을 기준으로). 그다음 아래 막대로 미세 조정.</p>
+    </details>
+    <details name="calib" class="sun-setup" id="northSec">
+      <summary>북쪽<span id="northSum"></span></summary>
+      <p class="sun-note">바닥의 <b class="north-red">빨간 화살표</b>가 지금 북쪽입니다. 화살표를 끌어 돌리거나, 북쪽을 바라본 뒤 아래 버튼을 누르세요 (지도에서 남북 방향인 길이나 건물 면을 기준으로). 막대로 미세 조정.</p>
       <button id="sunNorthHere" class="sun-btn">지금 보는 방향을 북쪽으로</button>
       <div class="sun-row"><input type="range" id="sunNorth" min="-180" max="180" step="0.5" aria-label="북쪽 방향"><span id="sunNorthVal" class="sun-val"></span></div>
-    </div>
+    </details>
     <div id="calibAnchor"></div>`;
   root.appendChild(calib);
   const q = (s) => panel.querySelector(s) || calib.querySelector(s);
@@ -74,7 +74,13 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
     if (v && on) toggle(false);
     calib.hidden = !v; calibBtn.classList.toggle('pv-on', v);
     if (v) refresh();
+    showCanvas();
   }
+  // the red north arrow on the floor: while the 북쪽 menu is open
+  const northSec = calib.querySelector('#northSec');
+  const northOn = () => !calib.hidden && northSec.open;
+  northSec.addEventListener('toggle', showCanvas);
+  function showCanvas() { canvas.hidden = !(on || northOn()); dirty = true; request(); }
 
   const btn = document.createElement('button');
   btn.className = 'sse-controlButton pv-btn'; btn.id = 'sunBtn'; btn.title = '해 동선'; btn.innerHTML = ICON;
@@ -139,6 +145,8 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
     q('#sunWhere').textContent = has ? `${geo.lat.toFixed(4)}, ${geo.lon.toFixed(4)}` : '';
     q('#sunNorth').value = geo ? norm180(geo.north || 0) : 0;
     q('#sunNorthVal').textContent = geo && geo.north_set ? `${norm180(geo.north).toFixed(1)}°` : '맞추지 않음';
+    q('#northSum').textContent = q('#sunNorthVal').textContent;
+    q('#locSum').textContent = has ? `${geo.lat.toFixed(4)}, ${geo.lon.toFixed(4)}` : '없음';
     if (!has) {
       q('#sunInfo').innerHTML = '<span class="sun-warn">위치를 먼저 정해 주세요</span> <button class="sun-chip" data-calib>장면 보정 열기</button>';
     } else {
@@ -160,7 +168,7 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
   }
   function draw() {
     const cam = getCam(), v = getViewer();
-    if (!on || !cam || !v) return;
+    if (!(on || northOn()) || !cam || !v) return;
     const r = canvas.getBoundingClientRect(), W = r.width, H = r.height, dpr = Math.min(2, window.devicePixelRatio || 1);
     const m = cam.getWorldTransform().data, c = cam.camera;
     const key = [W, H, c.fov, c.projectionOffset?.x, c.projectionOffset?.y, ...Array.from(m, (x) => x.toFixed(4))].join(',');
@@ -170,7 +178,8 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
     const g = canvas.getContext('2d');
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
-    if (!geo || !Number.isFinite(geo.lat)) return;
+    if (northOn()) drawNorth(g, cam);
+    if (!on || !geo || !Number.isFinite(geo.lat)) return;
     const pos = cam.getPosition(), fw = cam.forward;
     const tmp = new pos.constructor(), out = new pos.constructor();
     const proj = (d) => {
@@ -257,11 +266,85 @@ export function createSun({ root, ui, bar, getViewer, getCam, meta, id, api, can
     }
   }
 
+  // ---------------------------------------------------------------- north arrow (drawn on the floor, dragged round)
+  /** where the arrow sits: on the floor (or 1.6 below the eye) where the view meets it, near enough to see; L = its size */
+  function northBase(cam) {
+    const p = cam.getPosition(), f = cam.forward, gy = getGround()?.y;
+    const y = Number.isFinite(gy) ? gy : p.y - 1.6, hd = Math.hypot(f.x, f.z) || 1, maxD = Math.max(2, Math.abs(p.y - y) * 4);
+    const d = Math.min(Math.max(f.y < -0.05 ? ((y - p.y) / f.y) * hd : maxD, 1), maxD);
+    return { c: [p.x + (f.x / hd) * d, y, p.z + (f.z / hd) * d], L: Math.max(0.5, Math.hypot(d, p.y - y) * 0.5) };
+  }
+  // the arrow's outline in (along north, along east) units of L
+  const ARROW = [[-0.45, -0.06], [0.25, -0.06], [0.25, -0.17], [0.6, 0], [0.25, 0.17], [0.25, 0.06], [-0.45, 0.06]];
+  let northDrag = null, hover = false;
+  /** screen points of the arrow (null where behind the camera) */
+  function northShape(cam, base) {
+    const c = cam.camera, pos = cam.getPosition(), fw = cam.forward, th = ((geo && geo.north) || 0) * RAD;
+    const n = [Math.sin(th), -Math.cos(th)], e = [Math.cos(th), Math.sin(th)];
+    const tmp = new pos.constructor(), out = new pos.constructor();
+    const at = (u, w) => {
+      const x = base.c[0] + (n[0] * u + e[0] * w) * base.L, z = base.c[2] + (n[1] * u + e[1] * w) * base.L;
+      if ((x - pos.x) * fw.x + (base.c[1] - pos.y) * fw.y + (z - pos.z) * fw.z < 0.05) return null;
+      c.worldToScreen(tmp.set(x, base.c[1], z), out); return [out.x, out.y];
+    };
+    const ring = []; for (let a = 0; a <= 360; a += 7.5) ring.push(at(0.6 * Math.cos(a * RAD), 0.6 * Math.sin(a * RAD)));
+    return { arrow: ARROW.map(([u, w]) => at(u, w)), ring, tip: at(0.6, 0), tail: at(-0.45, 0), label: at(0.78, 0) };
+  }
+  function drawNorth(g, cam) {
+    const s = northShape(cam, northDrag || northBase(cam));
+    g.strokeStyle = 'rgba(255,90,80,.75)'; g.lineWidth = 2; g.setLineDash([8, 6]); g.beginPath();
+    s.ring.forEach((p, i) => { if (p) (i && s.ring[i - 1] ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); });
+    g.stroke(); g.setLineDash([]);
+    if (s.arrow.every(Boolean)) {
+      g.beginPath(); s.arrow.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath();
+      g.fillStyle = northDrag ? 'rgba(255,45,35,.6)' : 'rgba(255,45,35,.42)'; g.fill();
+      g.strokeStyle = 'rgba(255,110,100,.95)'; g.lineWidth = 1.5; g.stroke();
+    }
+    if (s.label) {
+      g.font = '700 16px Pretendard, -apple-system, "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.55)'; g.strokeText('N', s.label[0], s.label[1]);
+      g.fillStyle = '#ff6b5e'; g.fillText('N', s.label[0], s.label[1]);
+    }
+  }
+  /** is the pointer on the arrow (within 22 px of its shaft)? */
+  function onArrow(cam, x, y) {
+    const { tip: a, tail: b } = northShape(cam, northBase(cam));
+    if (!a || !b) return false;
+    const dx = a[0] - b[0], dy = a[1] - b[1], t = Math.max(0, Math.min(1, ((x - b[0]) * dx + (y - b[1]) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(x - b[0] - t * dx, y - b[1] - t * dy) < 22;
+  }
+  const atPtr = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  // ours before the viewer's (capture on its root): a drag on the arrow turns north instead of the view
+  root.addEventListener('pointerdown', (e) => {
+    const cam = getCam();
+    if (!northOn() || !cam || e.target.tagName !== 'CANVAS' || e.button !== 0 || !onArrow(cam, ...atPtr(e))) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    northDrag = northBase(cam);
+    const move = (ev) => {
+      const [x, y] = atPtr(ev), c = cam.camera, pos = cam.getPosition(), far = c.screenToWorld(x, y, 1000);
+      const dy = far.y - pos.y, t = (northDrag.c[1] - pos.y) / dy;
+      if (!(Math.abs(dy) > 1e-6 && t > 0)) return;
+      const hx = pos.x + (far.x - pos.x) * t - northDrag.c[0], hz = pos.z + (far.z - pos.z) * t - northDrag.c[2];
+      if (Math.hypot(hx, hz) > 1e-3) setGeo({ north: +(Math.atan2(hx, -hz) / RAD).toFixed(1), north_set: true });
+    };
+    const up = (ev) => {
+      ev.stopImmediatePropagation();
+      window.removeEventListener('pointermove', move, true); window.removeEventListener('pointerup', up, true);
+      northDrag = null; dirty = true; request();
+    };
+    window.addEventListener('pointermove', move, true); window.addEventListener('pointerup', up, true);
+  }, true);
+  root.addEventListener('pointermove', (e) => {
+    if (northDrag || !northOn() || e.target.tagName !== 'CANVAS' || !getCam()) return;
+    const hit = onArrow(getCam(), ...atPtr(e));
+    if (hit !== hover) { hover = hit; e.target.style.cursor = hit ? 'grab' : ''; }
+  });
+
   // ---------------------------------------------------------------- on / off
   function toggle(force) {
     on = force === undefined ? !on : force;
     if (on) setCalib(false);
-    panel.hidden = !on; canvas.hidden = !on;
+    panel.hidden = !on; showCanvas();
     btn.classList.toggle('pv-on', on);
     if (on) refresh(); else { request(); }
   }

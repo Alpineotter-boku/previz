@@ -83,6 +83,15 @@ body.cam-compact .top { display: none; }
 .sun-warn { color: #ffb4a8; }
 .sun-setup { margin-top: 10px; border-top: 1px solid rgba(255,255,255,.12); padding-top: 8px; }
 .sun-setup summary { cursor: pointer; font-weight: 700; font-size: 14px; }
+/* 장면 보정: one menu open at a time (details name="calib"); each title shows where it stands */
+.calib-panel .sun-setup { margin-top: 6px; padding-top: 6px; }
+.calib-panel .sun-setup summary { display: flex; align-items: baseline; gap: 8px; padding: 5px 0; list-style: none; }
+.calib-panel .sun-setup summary::-webkit-details-marker { display: none; }
+.calib-panel .sun-setup summary::before { content: '▸'; color: rgba(255,255,255,.5); transition: transform .15s; }
+.calib-panel .sun-setup[open] summary::before { transform: rotate(90deg); }
+.calib-panel .sun-setup summary span { margin-left: auto; font-weight: 500; font-size: 12.5px; color: rgba(255,255,255,.55); }
+.calib-panel .sun-setup[open] { padding-bottom: 4px; }
+.north-red { color: #ff6b5e; }
 .sun-step { margin: 10px 0 4px; font-weight: 700; color: #fff; }
 .sun-note { margin: 4px 0; font-size: 12.5px; color: rgba(255,255,255,.55); }
 .sun-btn { display: block; width: 100%; text-align: center; padding: 8px 10px; border-radius: 5px; border: 0; background: #2a78b4; color: #fff;
